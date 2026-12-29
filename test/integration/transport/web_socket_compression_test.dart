@@ -426,6 +426,65 @@ void main() {
       );
     });
 
+    test('rejects fragments that add up to more', () async {
+      final half = Uint8List(limit ~/ 2 + 1);
+      await expectRejected(
+        (client) => client
+          ..sendFrame(0x02, half) // binary, more to come
+          ..sendFrame(0x80, half), // the last part
+      );
+    });
+
+    test('counts text in bytes', () async {
+      final text = utf8.encode('é' * (limit ~/ 2 + 1));
+      await expectRejected(
+        (client) => client
+          ..sendFrame(0x01, text.sublist(0, limit))
+          ..sendFrame(0x80, text.sublist(limit)),
+      );
+    });
+
+    /// A client that has sent [count] messages of [limit] bytes each, and the
+    /// server's side of its connection, which has not read any of them.
+    Future<(WebSocketConnection, Connection)> unreadMessages(int count) async {
+      final accepted = Completer<Connection>();
+      final transport = await _bind(
+        compression: true,
+        maxMessageBytes: limit,
+        onUpgrade: (connection, _) => accepted.complete(connection),
+      );
+      final client = await WebSocketConnection.connect(
+        Uri.parse('ws://127.0.0.1:${transport.port}/ws'),
+      );
+      for (var i = 0; i < count; i++) {
+        client.send(BinaryMessage(Uint8List(limit)..[0] = i & 0xff));
+      }
+      final server = await accepted.future.timeout(_timeout);
+      // Long enough for the limit to be reached.
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      return (client, server);
+    }
+
+    test('messages read late all arrive, in order', () async {
+      final (client, server) = await unreadMessages(2000);
+      final firstBytes = await server.incoming
+          .take(2000)
+          .map((message) => (message as BinaryMessage).data.first)
+          .toList()
+          .timeout(_timeout);
+      expect(firstBytes, [for (var i = 0; i < 2000; i++) i & 0xff]);
+      await client.close();
+    });
+
+    test('a close gets through although messages wait', () async {
+      final (client, server) = await unreadMessages(2000);
+      final watch = Stopwatch()..start();
+      await server.close(WsCloseCodes.forbidden, 'no').timeout(_timeout);
+      await client.done.timeout(_timeout);
+      // dart:io gives up on an unanswered close after 5 seconds.
+      expect(watch.elapsed, lessThan(const Duration(seconds: 4)));
+    });
+
     test('accepts a message exactly at it', () async {
       final transport = await _bind(compression: true, maxMessageBytes: limit);
       final connection = await WebSocketConnection.connect(

@@ -6,13 +6,13 @@ import 'package:multi_domain_secure_server/multi_domain_secure_server.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:shelf_web_socket/shelf_web_socket.dart';
-import 'package:web_socket_channel/io.dart';
 
 import '../core/transport_protocol.dart';
 import '../http/handler.dart';
 import '../http/hub_request.dart';
 import '../http/hub_response.dart';
 import '../shared/errors/hub_exception.dart';
+import 'compressed_web_socket_connection.dart';
 import 'tls/tls_provider.dart';
 import 'transport.dart';
 import 'web_socket_connection.dart';
@@ -47,12 +47,17 @@ class HttpTransport implements Transport {
   /// measured after decompression; a larger one closes the connection.
   ///
   /// Without a limit, a few kilobytes from a client that has not authenticated
-  /// yet could inflate to gigabytes. Uncompressed connections are not limited:
-  /// there a client has to send every byte itself.
+  /// yet could inflate to gigabytes. For the same reason, such a connection
+  /// stops reading while more than this waits to be read by the service. What
+  /// arrived with the message that crossed the limit still comes in, so a
+  /// connection can hold some multiple of it. Uncompressed connections are not
+  /// limited: there a client has to send every byte itself.
+  ///
+  /// Raise it if clients send larger messages.
   final int webSocketMaxMessageBytes;
 
-  /// The default [webSocketMaxMessageBytes] (64 MiB).
-  static const int defaultWebSocketMaxMessageBytes = 64 * 1024 * 1024;
+  /// The default [webSocketMaxMessageBytes] (1 MiB).
+  static const int defaultWebSocketMaxMessageBytes = 1024 * 1024;
 
   HttpServer? _server;
   MultiDomainSecureServer? _sniServer;
@@ -298,8 +303,9 @@ class HttpTransport implements Transport {
       return;
     }
     await onUpgrade(
-      WebSocketConnection.fromChannel(
-        IOWebSocketChannel(webSocket),
+      CompressedWebSocketConnection(
+        webSocket,
+        maxMessageBytes: webSocketMaxMessageBytes,
         remoteAddress: hubRequest.remoteAddress,
       ),
       hubRequest,

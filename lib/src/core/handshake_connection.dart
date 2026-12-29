@@ -21,6 +21,12 @@ class HandshakeConnection implements Connection {
   StreamController<Message>? _service;
   bool _released = false;
 
+  /// Whether [_sub] is paused because the handshake has a message to read yet.
+  ///
+  /// Reading ahead would hide from the inner connection how much is waiting, and
+  /// so defeat its limit on what an unauthenticated peer can pile up.
+  bool _paused = false;
+
   /// Wraps [inner], immediately subscribing to it.
   HandshakeConnection(Connection inner) : _inner = inner {
     _sub = _inner.incoming.listen(
@@ -39,18 +45,23 @@ class HandshakeConnection implements Connection {
     if (_buffer.isNotEmpty) return Future.value(_buffer.removeFirst());
     final completer = Completer<Message>();
     _waiters.add(completer);
+    _resume();
     final future = completer.future;
     return timeout == null ? future : future.timeout(timeout);
   }
 
   @override
   Stream<Message> get incoming {
-    final service = _service ??= StreamController<Message>();
+    final service = _service ??= StreamController<Message>(
+      onPause: _sub.pause,
+      onResume: _sub.resume,
+    );
     if (!_released) {
       _released = true;
       while (_buffer.isNotEmpty) {
         service.add(_buffer.removeFirst());
       }
+      _resume();
     }
     return service.stream;
   }
@@ -81,7 +92,17 @@ class HandshakeConnection implements Connection {
       _waiters.removeFirst().complete(message);
     } else {
       _buffer.add(message);
+      if (!_paused) {
+        _paused = true;
+        _sub.pause();
+      }
     }
+  }
+
+  void _resume() {
+    if (!_paused) return;
+    _paused = false;
+    _sub.resume();
   }
 
   void _onDone() {

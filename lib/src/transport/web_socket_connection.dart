@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -8,6 +7,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../core/connection.dart';
 import '../core/message.dart';
+import 'close_reason.dart';
 
 /// A [Connection] over a WebSocket (carried on TLS for `wss://`).
 ///
@@ -98,28 +98,8 @@ class WebSocketConnection implements Connection {
   Future<void> close([int? code, String? reason]) async {
     if (!_open) return;
     _open = false;
-    await _channel.sink.close(code, _fitCloseReason(reason));
+    await _channel.sink.close(code, fitCloseReason(reason));
     _handleClosed();
-  }
-
-  /// Shortens [reason] to the 123 bytes a close frame has room for. Used by
-  /// [close].
-  ///
-  /// `dart:io` refuses a longer one with an error that no caller can catch, and
-  /// leaves the peer connected. Reasons are often the message of an exception,
-  /// so their length is not under the caller's control.
-  static String? _fitCloseReason(String? reason) {
-    const maxBytes = 123;
-    if (reason == null) return null;
-    final bytes = utf8.encode(reason);
-    if (bytes.length <= maxBytes) return reason;
-    const ellipsis = '…';
-    var end = maxBytes - utf8.encode(ellipsis).length;
-    // Step back to the start of a character: the others match 10xxxxxx.
-    while (bytes[end] & 0xC0 == 0x80) {
-      end--;
-    }
-    return '${utf8.decode(bytes.sublist(0, end))}$ellipsis';
   }
 
   void _handleClosed() {
