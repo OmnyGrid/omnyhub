@@ -311,7 +311,7 @@ HttpTransport.https(port: 443, tls: tls, webSocketCompression: true);
 Compresses (`permessage-deflate`) connections whose client offers it the way
 `dart:io` and Chromium do; any other client connects uncompressed, as before.
 Clients made with `WebSocketConnection.connect` already offer it. A message may
-be at most `webSocketMaxMessageBytes` (1 MiB) once decompressed; raise it if
+be at most `webSocketMaxMessageBytes` (8 MiB) once decompressed; raise it if
 your clients send larger ones, which close the connection. Every message
 is compressed, at zlib level 6: leave it off when most traffic is already
 compressed or encrypted, or when secrets share a connection with data an

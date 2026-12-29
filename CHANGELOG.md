@@ -9,7 +9,7 @@
   - **Compatible:** `dart:io` can only negotiate
     `permessage-deflate; client_max_window_bits` correctly. A client that offers
     anything else, or nothing, connects uncompressed, exactly as before.
-  - **Limited:** `webSocketMaxMessageBytes` (default 1 MiB) caps a message on a
+  - **Limited:** `webSocketMaxMessageBytes` (default 8 MiB) caps a message on a
     compressed connection after decompression, so a small message cannot
     inflate without bound. A larger one closes that connection. Such a
     connection also stops reading while more than that waits to be read, so

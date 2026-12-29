@@ -53,11 +53,12 @@ class HttpTransport implements Transport {
   /// connection can hold some multiple of it. Uncompressed connections are not
   /// limited: there a client has to send every byte itself.
   ///
-  /// Raise it if clients send larger messages.
+  /// Raise it if clients send larger messages, knowing that `dart:io` briefly
+  /// takes several times the size of a message to decompress it.
   final int webSocketMaxMessageBytes;
 
-  /// The default [webSocketMaxMessageBytes] (1 MiB).
-  static const int defaultWebSocketMaxMessageBytes = 1024 * 1024;
+  /// The default [webSocketMaxMessageBytes] (8 MiB).
+  static const int defaultWebSocketMaxMessageBytes = 8 * 1024 * 1024;
 
   HttpServer? _server;
   MultiDomainSecureServer? _sniServer;
