@@ -94,9 +94,8 @@ class PredicateRule extends RouteRule {
   final int _specificity;
 
   /// Creates a predicate rule from [predicate], optionally overriding
-  /// [specificity].
-  const PredicateRule(this.predicate, {int specificity = 1})
-    : _specificity = specificity;
+  /// [_specificity].
+  const PredicateRule(this.predicate, {this._specificity = 1});
 
   @override
   bool matches(RouteContext context) => predicate(context);

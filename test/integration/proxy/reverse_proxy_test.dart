@@ -149,9 +149,9 @@ void main() {
     final req = await client.get('127.0.0.1', gateway.port!, '/anything');
     req.headers.set(HttpHeaders.hostHeader, 'app.example.com');
     final res = await req.close();
-    final body =
-        jsonDecode(await res.transform(utf8.decoder).join())
-            as Map<String, dynamic>;
+    final body = jsonDecode(
+      await res.transform(utf8.decoder).join(),
+    ) as Map<String, dynamic>;
     expect(body['path'], '/anything');
     expect(body['xfhost'], 'app.example.com');
   });

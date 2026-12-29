@@ -370,9 +370,8 @@ void main() {
       );
 
       expect(
-        (await node.discoverPeers(
-          capability: 'transcode',
-        )).map((p) => p.id.value),
+        (await node.discoverPeers(capability: 'transcode'))
+            .map((p) => p.id.value),
         ['worker'],
       );
     });

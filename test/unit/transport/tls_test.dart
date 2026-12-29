@@ -154,24 +154,21 @@ void main() {
         expect(calls, 1);
       });
 
-      test(
-        'autoIssue: false never contacts the CA for an uncached host',
-        () async {
-          final offline = LetsEncryptTls.onDemand(
-            email: 'ops@example.com',
-            allowDomain: (_) => true,
-            cacheDir: cache.path,
-            autoIssue: false,
-          );
+      test('autoIssue: false never contacts the CA for an uncached host', () async {
+        final offline = LetsEncryptTls.onDemand(
+          email: 'ops@example.com',
+          allowDomain: (_) => true,
+          cacheDir: cache.path,
+          autoIssue: false,
+        );
 
-          // Allowed by policy, but with no certificate in the cache dir there is
-          // nothing to serve — and no ACME request is attempted (which would
-          // fail/hang against a real CA in a unit test).
-          expect(await offline.obtain('foo.example.com'), isFalse);
-          expect(offline.contextFor('foo.example.com'), isNull);
-          expect(await offline.maybeRenew(), isFalse);
-        },
-      );
+        // Allowed by policy, but with no certificate in the cache dir there is
+        // nothing to serve — and no ACME request is attempted (which would
+        // fail/hang against a real CA in a unit test).
+        expect(await offline.obtain('foo.example.com'), isFalse);
+        expect(offline.contextFor('foo.example.com'), isNull);
+        expect(await offline.maybeRenew(), isFalse);
+      });
 
       test('renewBefore defaults to 5 days and reaches the ACME client', () {
         expect(tls.renewBefore, const Duration(days: 5));

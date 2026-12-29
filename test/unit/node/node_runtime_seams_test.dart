@@ -116,35 +116,30 @@ void main() {
   });
 
   group('NodeConfig.isTerminal', () {
-    test(
-      'an unrecoverable failure stops the runtime instead of retrying',
-      () async {
-        // A revoked key is not fixed by reconnecting; without this the node would
-        // back off and hammer the hub forever.
-        var attempts = 0;
-        final node = NodeRuntime(
-          NodeConfig(
-            hubUri: Uri.parse('ws://unused/'),
-            nodeId: NodeId('worker-1'),
-            connect: () async {
-              attempts++;
-              throw const UnauthorizedException('key revoked');
-            },
-            isTerminal: (error) => error is UnauthorizedException,
-            reconnect: ReconnectPolicy(
-              initial: const Duration(milliseconds: 10),
-            ),
-          ),
-        );
-        addTearDown(node.stop);
+    test('an unrecoverable failure stops the runtime instead of retrying', () async {
+      // A revoked key is not fixed by reconnecting; without this the node would
+      // back off and hammer the hub forever.
+      var attempts = 0;
+      final node = NodeRuntime(
+        NodeConfig(
+          hubUri: Uri.parse('ws://unused/'),
+          nodeId: NodeId('worker-1'),
+          connect: () async {
+            attempts++;
+            throw const UnauthorizedException('key revoked');
+          },
+          isTerminal: (error) => error is UnauthorizedException,
+          reconnect: ReconnectPolicy(initial: const Duration(milliseconds: 10)),
+        ),
+      );
+      addTearDown(node.stop);
 
-        await node.start();
-        await waitFor(() => node.state == NodeState.stopped);
+      await node.start();
+      await waitFor(() => node.state == NodeState.stopped);
 
-        expect(attempts, 1, reason: 'it must not retry a terminal failure');
-        expect(node.terminalError, isA<UnauthorizedException>());
-      },
-    );
+      expect(attempts, 1, reason: 'it must not retry a terminal failure');
+      expect(node.terminalError, isA<UnauthorizedException>());
+    });
 
     test('a recoverable failure still retries with backoff', () async {
       var attempts = 0;

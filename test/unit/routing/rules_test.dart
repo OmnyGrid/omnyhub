@@ -158,10 +158,8 @@ void main() {
         isFalse,
       );
       expect(
-        AuthStateRule.hasAnyRole({
-          'root',
-          'admin',
-        }).matches(ctx(principal: admin)),
+        AuthStateRule.hasAnyRole({'root', 'admin'})
+            .matches(ctx(principal: admin)),
         isTrue,
       );
     });

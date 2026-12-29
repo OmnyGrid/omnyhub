@@ -65,29 +65,21 @@ void main() {
 
   group('NodeRegister / NodeRegistered payloads', () {
     test('carry arbitrary JSON in both directions', () {
-      final register =
-          roundTrip(
-                NodeRegister(
-                  NodeDescriptor(id: NodeId('n1')),
-                  payload: {
-                    'csr': 'CSR-1',
-                    'chain': ['a', 'b'],
-                  },
-                ),
-              )
-              as NodeRegister;
+      final register = roundTrip(
+        NodeRegister(
+          NodeDescriptor(id: NodeId('n1')),
+          payload: {
+            'csr': 'CSR-1',
+            'chain': ['a', 'b'],
+          },
+        ),
+      ) as NodeRegister;
       expect(register.payload['csr'], 'CSR-1');
       expect(register.payload['chain'], ['a', 'b']);
 
-      final registered =
-          roundTrip(
-                const NodeRegistered(
-                  'hub-1',
-                  5000,
-                  payload: {'certificate': 'signed'},
-                ),
-              )
-              as NodeRegistered;
+      final registered = roundTrip(
+        const NodeRegistered('hub-1', 5000, payload: {'certificate': 'signed'}),
+      ) as NodeRegistered;
       expect(registered.hubId, 'hub-1');
       expect(registered.heartbeatIntervalMs, 5000);
       expect(registered.payload['certificate'], 'signed');
@@ -95,9 +87,8 @@ void main() {
 
     test('omit the payload on the wire when empty', () {
       expect(
-        wire(
-          NodeRegister(NodeDescriptor(id: NodeId('n1'))),
-        ).containsKey('payload'),
+        wire(NodeRegister(NodeDescriptor(id: NodeId('n1'))))
+            .containsKey('payload'),
         isFalse,
       );
       expect(
@@ -107,17 +98,15 @@ void main() {
     });
 
     test('decode with no payload field yields an empty payload', () {
-      final decoded =
-          MessageCodec.standard().decode(
-                TextMessage(
-                  jsonEncode({
-                    't': 'registered',
-                    'hubId': 'hub-1',
-                    'heartbeatIntervalMs': 1000,
-                  }),
-                ),
-              )
-              as NodeRegistered;
+      final decoded = MessageCodec.standard().decode(
+        TextMessage(
+          jsonEncode({
+            't': 'registered',
+            'hubId': 'hub-1',
+            'heartbeatIntervalMs': 1000,
+          }),
+        ),
+      ) as NodeRegistered;
 
       expect(decoded.payload, isEmpty);
     });
@@ -125,16 +114,14 @@ void main() {
 
   group('NodeQuery.filter', () {
     test('round-trips alongside capability and labels', () {
-      final decoded =
-          roundTrip(
-                const NodeQuery(
-                  'q1',
-                  capability: 'transcode',
-                  labels: {'region': 'eu'},
-                  filter: {'service': 'auth', 'minVersion': 2},
-                ),
-              )
-              as NodeQuery;
+      final decoded = roundTrip(
+        const NodeQuery(
+          'q1',
+          capability: 'transcode',
+          labels: {'region': 'eu'},
+          filter: {'service': 'auth', 'minVersion': 2},
+        ),
+      ) as NodeQuery;
 
       expect(decoded.requestId, 'q1');
       expect(decoded.capability, 'transcode');
@@ -149,17 +136,15 @@ void main() {
 
   group('NodeUpdate', () {
     test('round-trips its descriptor', () {
-      final decoded =
-          roundTrip(
-                NodeUpdate(
-                  NodeDescriptor(
-                    id: NodeId('n1'),
-                    capabilities: {'gpu'},
-                    attributes: {'lane': 'fast'},
-                  ),
-                ),
-              )
-              as NodeUpdate;
+      final decoded = roundTrip(
+        NodeUpdate(
+          NodeDescriptor(
+            id: NodeId('n1'),
+            capabilities: {'gpu'},
+            attributes: {'lane': 'fast'},
+          ),
+        ),
+      ) as NodeUpdate;
 
       expect(decoded.descriptor.id.value, 'n1');
       expect(decoded.descriptor.capabilities, {'gpu'});

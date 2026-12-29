@@ -16,5 +16,7 @@ typedef Middleware = HubRequestHandler Function(HubRequestHandler inner);
 
 /// Handles an upgraded WebSocket [Connection] together with the originating
 /// [HubRequest] (for routing context — host, path, principal).
-typedef ConnectionHandler =
-    FutureOr<void> Function(Connection connection, HubRequest request);
+typedef ConnectionHandler = FutureOr<void> Function(
+  Connection connection,
+  HubRequest request,
+);

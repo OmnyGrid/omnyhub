@@ -16,11 +16,10 @@ import 'node_id.dart';
 
 /// Handles a [NodeRequest] RPC from the hub, returning the response payload.
 /// Throwing produces a failed [NodeResponse].
-typedef NodeActionHandler =
-    Future<Map<String, dynamic>> Function(
-      String action,
-      Map<String, dynamic> payload,
-    );
+typedef NodeActionHandler = Future<Map<String, dynamic>> Function(
+  String action,
+  Map<String, dynamic> payload,
+);
 
 /// The lifecycle state of a [NodeRuntime].
 enum NodeState {
@@ -57,14 +56,14 @@ class ReconnectPolicy {
   final Random? _random;
   int _attempt = 0;
 
-  /// Creates a reconnect policy. Pass a seeded [random] for deterministic
+  /// Creates a reconnect policy. Pass a seeded [_random] for deterministic
   /// jitter in tests.
   ReconnectPolicy({
     this.initial = const Duration(milliseconds: 500),
     this.max = const Duration(seconds: 30),
     this.factor = 2.0,
-    Random? random,
-  }) : _random = random;
+    this._random,
+  });
 
   /// The next backoff delay, advancing the attempt counter.
   Duration nextDelay() {

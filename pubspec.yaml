@@ -4,11 +4,11 @@ description: >-
   services on one port, route by host/path/header/protocol/auth, act as a
   reverse proxy over HTTP/HTTPS/WS/WSS with automatic Let's Encrypt TLS, and
   build distributed HUB/Node infrastructures.
-version: 1.9.3
+version: 1.10.0
 repository: https://github.com/OmnyGrid/omnyhub
 
 environment:
-  sdk: ^3.10.9
+  sdk: ^3.13.0
 
 dependencies:
   http: ^1.6.0
