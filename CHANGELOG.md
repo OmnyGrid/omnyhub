@@ -1,3 +1,32 @@
+## 1.10.0
+
+### Added
+
+- **WebSocket compression: `HttpTransport(webSocketCompression: true)`.** The
+  transport can now accept the `permessage-deflate` offer that `dart:io` clients
+  (including `WebSocketConnection.connect`) and Chromium already send. It is
+  negotiated per connection and off by default.
+  - **Compatible:** `dart:io` can only negotiate
+    `permessage-deflate; client_max_window_bits` correctly. A client that offers
+    anything else, or nothing, connects uncompressed, exactly as before.
+  - **Limited:** `webSocketMaxMessageBytes` (default 64 MiB) caps a message on a
+    compressed connection after decompression, so a small message cannot
+    inflate without bound. A larger one closes that connection.
+
+### Changed
+
+- **Requires Dart 3.13**, the first SDK that can limit the size of a WebSocket
+  message. Older SDKs keep resolving to 1.9.x.
+
+### Tests
+
+- `web_socket_compression_test.dart` checks which offers are accepted, messages
+  over `ws`, `wss`, a rebind and the SNI listener, the bytes on the wire, the
+  message limit, corrupt data, and that services see the same request with and
+  without compression.
+
+---
+
 ## 1.9.3
 
 ### Changed

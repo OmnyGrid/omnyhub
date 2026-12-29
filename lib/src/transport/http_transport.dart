@@ -6,6 +6,7 @@ import 'package:multi_domain_secure_server/multi_domain_secure_server.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:shelf_web_socket/shelf_web_socket.dart';
+import 'package:web_socket_channel/io.dart';
 
 import '../core/transport_protocol.dart';
 import '../http/handler.dart';
@@ -33,6 +34,26 @@ class HttpTransport implements Transport {
 
   final bool _secure;
 
+  /// Whether WebSocket connections are compressed (`permessage-deflate`,
+  /// RFC 7692) when the client offers it the way `dart:io` and Chromium do.
+  ///
+  /// Compression is negotiated per connection. A client that does not offer it,
+  /// or offers it with parameters `dart:io` cannot honour, is served
+  /// uncompressed, exactly as when this is `false`. `dart:io` fixes the
+  /// compression level (zlib level 6).
+  final bool webSocketCompression;
+
+  /// The largest message accepted on a *compressed* WebSocket connection,
+  /// measured after decompression; a larger one closes the connection.
+  ///
+  /// Without a limit, a few kilobytes from a client that has not authenticated
+  /// yet could inflate to gigabytes. Uncompressed connections are not limited:
+  /// there a client has to send every byte itself.
+  final int webSocketMaxMessageBytes;
+
+  /// The default [webSocketMaxMessageBytes] (64 MiB).
+  static const int defaultWebSocketMaxMessageBytes = 64 * 1024 * 1024;
+
   HttpServer? _server;
   MultiDomainSecureServer? _sniServer;
   HubRequestHandler? _onRequest;
@@ -41,23 +62,49 @@ class HttpTransport implements Transport {
   HttpTransport._({
     required this.address,
     required int port,
-    required bool secure,
+    required this._secure,
+    required this.webSocketCompression,
+    required this.webSocketMaxMessageBytes,
     this.tls,
-  }) : _requestedPort = port,
-       _secure = secure;
+  }) : _requestedPort = port;
 
   /// A plaintext HTTP/WS transport bound to [address]:[port]. Pass `port: 0`
   /// for an ephemeral port.
-  factory HttpTransport.http({Object address = '0.0.0.0', required int port}) =>
-      HttpTransport._(address: address, port: port, secure: false);
+  ///
+  /// [webSocketCompression] compresses WebSocket connections whose client
+  /// offers it; [webSocketMaxMessageBytes] limits messages on those.
+  factory HttpTransport.http({
+    Object address = '0.0.0.0',
+    required int port,
+    bool webSocketCompression = false,
+    int webSocketMaxMessageBytes = defaultWebSocketMaxMessageBytes,
+  }) => HttpTransport._(
+    address: address,
+    port: port,
+    secure: false,
+    webSocketCompression: webSocketCompression,
+    webSocketMaxMessageBytes: webSocketMaxMessageBytes,
+  );
 
   /// A TLS HTTPS/WSS transport bound to [address]:[port], using [tls] for
   /// certificate material.
+  ///
+  /// [webSocketCompression] compresses WebSocket connections whose client
+  /// offers it; [webSocketMaxMessageBytes] limits messages on those.
   factory HttpTransport.https({
     Object address = '0.0.0.0',
     required int port,
     required TlsProvider tls,
-  }) => HttpTransport._(address: address, port: port, secure: true, tls: tls);
+    bool webSocketCompression = false,
+    int webSocketMaxMessageBytes = defaultWebSocketMaxMessageBytes,
+  }) => HttpTransport._(
+    address: address,
+    port: port,
+    secure: true,
+    tls: tls,
+    webSocketCompression: webSocketCompression,
+    webSocketMaxMessageBytes: webSocketMaxMessageBytes,
+  );
 
   @override
   TransportProtocol get protocol =>
@@ -169,17 +216,109 @@ class HttpTransport implements Transport {
   /// harmful: caches merge a `304`'s fields into the stored response, so a
   /// relayed `304` labelled `text/plain` would relabel a cached `text/html`
   /// page.
+  ///
+  /// WebSocket upgrades that will be compressed skip shelf: see
+  /// [_upgradeCompressed].
   void _serveRequests(Stream<HttpRequest> requests) {
-    requests.listen(
-      (io) => shelf_io.handleRequest(io, (request) async {
-        final response = await _handle(request);
-        final status = response.statusCode;
-        if ((status == 204 || status == 304) &&
-            !response.headers.containsKey(HttpHeaders.contentTypeHeader)) {
-          io.response.headers.removeAll(HttpHeaders.contentTypeHeader);
-        }
-        return response;
-      }),
+    requests.listen((io) {
+      final onUpgrade = _onUpgrade;
+      if (webSocketCompression &&
+          onUpgrade != null &&
+          WebSocketTransformer.isUpgradeRequest(io) &&
+          _offersSupportedCompression(io)) {
+        unawaited(_upgradeCompressed(io, onUpgrade));
+        return;
+      }
+      unawaited(
+        shelf_io.handleRequest(io, (request) async {
+          final response = await _handle(request);
+          final status = response.statusCode;
+          if ((status == 204 || status == 304) &&
+              !response.headers.containsKey(HttpHeaders.contentTypeHeader)) {
+            io.response.headers.removeAll(HttpHeaders.contentTypeHeader);
+          }
+          return response;
+        }),
+      );
+    });
+  }
+
+  /// The one compression offer `dart:io` negotiates correctly, and the one that
+  /// `dart:io` and Chromium clients send.
+  static final RegExp _supportedCompressionOffer = RegExp(
+    r'^\s*permessage-deflate\s*;\s*client_max_window_bits\s*$',
+  );
+
+  /// Whether [io] offers compression in a form `dart:io` can accept without
+  /// breaking the client. Used by [_serveRequests] to pick the upgrade path.
+  ///
+  /// `dart:io` answers *every* `permessage-deflate` offer with
+  /// `client_max_window_bits=15`, and ignores `server_no_context_takeover`.
+  /// RFC 7692 forbids both unless they match the offer, so a strict client that
+  /// offered anything else would fail a connection that works uncompressed. It
+  /// also accepts window sizes zlib rejects. Any other offer is therefore
+  /// declined, which every client must tolerate.
+  static bool _offersSupportedCompression(HttpRequest io) {
+    final offers = io.headers['sec-websocket-extensions'];
+    return offers != null &&
+        offers.length == 1 &&
+        _supportedCompressionOffer.hasMatch(offers.single);
+  }
+
+  /// Upgrades [io] to a compressed WebSocket and hands it to [onUpgrade]. Used
+  /// by [_serveRequests].
+  ///
+  /// This bypasses shelf because `shelf_web_socket` cannot compress: it writes
+  /// its own handshake and wraps the socket with [WebSocket.fromUpgradedSocket],
+  /// which has no way to receive negotiated compression. Only
+  /// [WebSocketTransformer.upgrade] both negotiates and enables it.
+  Future<void> _upgradeCompressed(
+    HttpRequest io,
+    ConnectionHandler onUpgrade,
+  ) async {
+    final WebSocket webSocket;
+    final HubRequest hubRequest;
+    try {
+      // Built first: the upgrade detaches the socket, and with it goes the
+      // connection info the remote address is read from.
+      hubRequest = _ioUpgradeToHubRequest(io);
+      webSocket = await WebSocketTransformer.upgrade(
+        io,
+        maxPayloadLength: webSocketMaxMessageBytes,
+      );
+    } on Object {
+      // Either the request is malformed (e.g. its `Host`), which shelf would
+      // answer with an error too, or the client left during the handshake.
+      try {
+        io.response.statusCode = HttpStatus.badRequest;
+        await io.response.close();
+      } on Object {
+        // The client is gone: there is nobody to answer.
+      }
+      return;
+    }
+    await onUpgrade(
+      WebSocketConnection.fromChannel(
+        IOWebSocketChannel(webSocket),
+        remoteAddress: hubRequest.remoteAddress,
+      ),
+      hubRequest,
+    );
+  }
+
+  /// The [HubRequest] for the upgrade request [io], equal to what
+  /// [_toHubRequest] builds from shelf's view of it. Used by
+  /// [_upgradeCompressed], which has no shelf request.
+  HubRequest _ioUpgradeToHubRequest(HttpRequest io) {
+    final headers = <String, String>{};
+    // Repeated headers are joined with a comma, as shelf does.
+    io.headers.forEach((name, values) => headers[name] = values.join(','));
+    return HubRequest(
+      method: io.method,
+      uri: io.requestedUri,
+      protocol: _protocolFor(upgrade: true),
+      headers: headers,
+      remoteAddress: _addressOrNull(() => io.connectionInfo),
     );
   }
 
@@ -214,17 +353,16 @@ class HttpTransport implements Transport {
     }
   }
 
+  /// The protocol a request is reported as: `ws`/`wss` for an [upgrade].
+  TransportProtocol _protocolFor({required bool upgrade}) => upgrade
+      ? (_secure ? TransportProtocol.wss : TransportProtocol.ws)
+      : (_secure ? TransportProtocol.https : TransportProtocol.http);
+
   HubRequest _toHubRequest(shelf.Request request, {required bool upgrade}) {
-    final TransportProtocol protocol;
-    if (upgrade) {
-      protocol = _secure ? TransportProtocol.wss : TransportProtocol.ws;
-    } else {
-      protocol = _secure ? TransportProtocol.https : TransportProtocol.http;
-    }
     return HubRequest(
       method: request.method,
       uri: request.requestedUri,
-      protocol: protocol,
+      protocol: _protocolFor(upgrade: upgrade),
       headers: request.headers,
       remoteAddress: remoteAddressOf(request),
       body: upgrade ? null : request.read(),
@@ -262,9 +400,15 @@ class HttpTransport implements Transport {
   @visibleForTesting
   static String? remoteAddressOf(shelf.Request request) {
     final info = request.context['shelf.io.connection_info'];
-    if (info is! HttpConnectionInfo) return null;
+    return _addressOrNull(() => info is HttpConnectionInfo ? info : null);
+  }
+
+  /// The remote address in the info [read] returns, or `null` when there is
+  /// none or the client has already disconnected (a [StateError], see
+  /// [remoteAddressOf]). Shared by both upgrade paths.
+  static String? _addressOrNull(HttpConnectionInfo? Function() read) {
     try {
-      return info.remoteAddress.address;
+      return read()?.remoteAddress.address;
     } on StateError {
       return null;
     }
