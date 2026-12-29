@@ -37,6 +37,9 @@ export 'src/core/principal.dart';
 export 'src/core/transport_protocol.dart';
 export 'src/core/ws_close.dart';
 
+// Payload compression (also on its own, for browsers: omnyhub_compression.dart).
+export 'src/compression/payload_compression.dart';
+
 // HTTP model.
 export 'src/http/cors.dart';
 export 'src/http/handler.dart';

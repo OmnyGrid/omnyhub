@@ -1,4 +1,4 @@
-## 1.10.0
+## 1.11.0
 
 ### Added
 
@@ -12,11 +12,13 @@
   - **Limited:** `webSocketMaxMessageBytes` (default 64 MiB) caps a message on a
     compressed connection after decompression, so a small message cannot
     inflate without bound. A larger one closes that connection.
+  - It covers every message of a connection. To choose message by message, use
+    `PayloadCompression` (1.10.0) instead.
 
 ### Changed
 
 - **Requires Dart 3.13**, the first SDK that can limit the size of a WebSocket
-  message. Older SDKs keep resolving to 1.9.x.
+  message. Older SDKs keep resolving to 1.10.x.
 
 ### Tests
 
@@ -24,6 +26,38 @@
   over `ws`, `wss`, a rebind and the SNI listener, the bytes on the wire, the
   message limit, corrupt data, and that services see the same request with and
   without compression.
+
+---
+
+## 1.10.0
+
+### Added
+
+- **Payload compression, for protocols that compress some messages and not
+  others.**
+  - `PayloadCompression` compresses and decompresses one binary payload, with a
+    limit on the decompressed size. It refuses corrupt and cut-off data. The
+    format is documented and will not change.
+  - `AdaptiveCompressor` decides per stream what is worth compressing: it leaves
+    small payloads alone and backs off on data that does not shrink.
+  - `package:omnyhub/omnyhub_compression.dart` exports them on their own and can
+    be imported in browser builds, where compression reports itself as
+    unsupported.
+- `WsCloseCodes.internalError` (`4500`).
+
+### Fixed
+
+- **A WebSocket service that throws no longer ends the hub process.** An error
+  from a service's connection handler, or an unexpected one from an
+  authenticator or authorizer during an upgrade, was never caught. It is now
+  logged, and only that connection is closed, with `4500`.
+
+### Tests
+
+- `payload_compression_test.dart` checks round trips, the published format,
+  limits, corrupt and cut-off data, the adaptive rules, and that the library
+  stays free of `dart:io`.
+- `service_hosting_test.dart` checks that the hub survives a failing connection.
 
 ---
 

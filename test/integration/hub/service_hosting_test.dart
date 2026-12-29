@@ -2,10 +2,28 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:omnyhub/omnyhub.dart';
 import 'package:test/test.dart';
+
+/// Keeps the `error` field of what is logged as an error.
+class _ErrorLogger with LoggerBase implements Logger {
+  final List<String> errors = [];
+
+  @override
+  void log(
+    LogLevel level,
+    String message, {
+    Map<String, Object?> context = const {},
+  }) {
+    if (level == LogLevel.error) errors.add('${context['error']}');
+  }
+
+  @override
+  Logger child(Map<String, Object?> context) => this;
+}
 
 void main() {
   group('OmnyHub multi-service hosting', () {
@@ -99,6 +117,55 @@ void main() {
         ),
         throwsA(isA<ValidationException>()),
       );
+    });
+  });
+
+  group('a WebSocket connection that fails', () {
+    /// Connects to a hub whose `/bad` service throws [error] and whose
+    /// authorizer throws for `/denied`; returns the close code of [path].
+    Future<(int?, List<String>)> closeCodeOf(String path, Object error) async {
+      final logger = _ErrorLogger();
+      final hub = OmnyHub(
+        transports: [HttpTransport.http(address: '127.0.0.1', port: 0)],
+        authorizer: PredicateAuthorizer(
+          (_, context) async => context.path == '/denied' ? throw error : true,
+        ),
+        logger: logger,
+      );
+      addTearDown(hub.stop);
+      await hub.registerService(
+        HandlerService(
+          name: 'all',
+          handler: (_) async => HubResponse.text('up'),
+          onConnection: (conn, request) async {
+            if (request.path == '/bad') throw error;
+            conn.incoming.listen(conn.send);
+          },
+        ),
+      );
+      await hub.start();
+      final base = 'ws://127.0.0.1:${hub.port}';
+      final other = await WebSocket.connect('$base/good');
+      final failing = await WebSocket.connect('$base$path');
+      await failing.drain<void>();
+
+      // Everything else goes on. An error that escaped would fail this test.
+      other.add('still here');
+      expect(await other.first, 'still here');
+      await other.close();
+      return (failing.closeCode, logger.errors);
+    }
+
+    test('in its service is closed and logged; the hub goes on', () async {
+      final (code, errors) = await closeCodeOf('/bad', StateError('a bug'));
+      expect(code, WsCloseCodes.internalError);
+      expect(errors.single, contains('a bug'));
+    });
+
+    test('in the authorizer is refused the same way', () async {
+      final (code, errors) = await closeCodeOf('/denied', StateError('no db'));
+      expect(code, WsCloseCodes.internalError);
+      expect(errors.single, contains('no db'));
     });
   });
 

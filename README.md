@@ -314,7 +314,23 @@ Clients made with `WebSocketConnection.connect` already offer it. A message may
 be at most `webSocketMaxMessageBytes` (64 MiB) once decompressed. Every message
 is compressed, at zlib level 6: leave it off when most traffic is already
 compressed or encrypted, or when secrets share a connection with data an
-attacker controls.
+attacker controls. To choose message by message, use payload compression instead.
+
+**Payload compression** for your own protocol, message by message:
+
+```dart
+final compressor = AdaptiveCompressor(); // one per outgoing stream
+final compressed = compressor.compress(payload); // null: send it as is
+
+// The other end:
+PayloadCompression.decompress(data, maxLength: 64 * 1024);
+```
+
+It skips small payloads and data that does not shrink. Your protocol has to
+agree on compression first (`PayloadCompression.deflate` is the name of the
+format) and mark which messages are compressed. In a browser, import
+`package:omnyhub/omnyhub_compression.dart`, and offer compression only if
+`PayloadCompression.isSupported`.
 
 **Nodes** (control plane):
 
