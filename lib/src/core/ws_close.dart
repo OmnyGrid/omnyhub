@@ -21,6 +21,10 @@ class WsCloseCodes {
   /// The matched service does not support WebSocket connections.
   static const int unsupported = 4400;
 
+  /// The hub or the service failed while accepting the connection (echoes HTTP
+  /// 500).
+  static const int internalError = 4500;
+
   /// A reverse-proxy upstream was unreachable or failed (echoes HTTP 502).
   static const int badGateway = 4502;
 
