@@ -25,6 +25,13 @@ class _ErrorLogger with LoggerBase implements Logger {
   Logger child(Map<String, Object?> context) => this;
 }
 
+/// Refuses everyone, for another reason than missing credentials.
+class _RefusingAuthenticator implements Authenticator {
+  @override
+  Future<Principal?> authenticate(HubRequest request) async =>
+      throw const ForbiddenException('banned');
+}
+
 void main() {
   group('OmnyHub multi-service hosting', () {
     late OmnyHub hub;
@@ -166,6 +173,32 @@ void main() {
       final (code, errors) = await closeCodeOf('/denied', StateError('no db'));
       expect(code, WsCloseCodes.internalError);
       expect(errors.single, contains('no db'));
+    });
+
+    test('because it was refused says so, and is not logged', () async {
+      // The message is longer than a close frame can hold.
+      final (code, errors) = await closeCodeOf(
+        '/denied',
+        TooManyRequestsException('slow down ' * 30),
+      );
+      expect(code, WsCloseCodes.tooManyRequests);
+      expect(errors, isEmpty);
+    });
+
+    test('because the authenticator refused it says so too', () async {
+      final logger = _ErrorLogger();
+      final hub = OmnyHub(
+        transports: [HttpTransport.http(address: '127.0.0.1', port: 0)],
+        authenticator: _RefusingAuthenticator(),
+        logger: logger,
+      );
+      addTearDown(hub.stop);
+      await hub.start();
+      final ws = await WebSocket.connect('ws://127.0.0.1:${hub.port}/');
+      await ws.drain<void>();
+      expect(ws.closeCode, WsCloseCodes.forbidden);
+      expect(ws.closeReason, 'banned');
+      expect(logger.errors, isEmpty);
     });
   });
 

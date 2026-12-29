@@ -31,7 +31,10 @@ import 'deflate_io.dart' if (dart.library.js_interop) 'deflate_web.dart';
 /// | bytes | content |
 /// |---|---|
 /// | 0–3 | length of the uncompressed payload (big-endian uint32) |
-/// | 4–… | the payload as a raw DEFLATE stream (RFC 1951) |
+/// | 4–… | the payload as a zlib stream (RFC 1950), as in HTTP's `deflate` |
+///
+/// The zlib stream ends with a checksum of the payload. Bytes after its end are
+/// ignored.
 ///
 /// Peers of different versions exchange this, so it must never change. A
 /// different format needs a different name.
@@ -48,10 +51,11 @@ abstract final class PayloadCompression {
   /// there.
   static const bool isSupported = deflateSupported;
 
-  /// The size of the length field in front of the DEFLATE stream.
+  /// The size of the length field in front of the zlib stream.
   ///
-  /// `dart:io` accepts a DEFLATE stream that ends early and returns what it
-  /// got, so without the length a cut-off payload would pass as a shorter one.
+  /// `dart:io` accepts a stream that ends early and returns what it got, without
+  /// reaching the checksum, so without the length a cut-off payload would pass
+  /// as a shorter one.
   static const int _lengthFieldSize = 4;
 
   /// Compresses [payload] at [level] (1, fastest, to 9, smallest).
@@ -69,7 +73,7 @@ abstract final class PayloadCompression {
 
   /// Decompresses a [payload] made by [compress].
   ///
-  /// Throws a [ProtocolException] when it is corrupt or cut off, or when the
+  /// Throws a [ProtocolException] when it was changed or cut off, or when the
   /// result would exceed [maxLength]. Always set that to the largest payload the
   /// protocol allows: DEFLATE can shrink data a thousandfold, so a small message
   /// could otherwise claim a lot of memory. Also throws one unless

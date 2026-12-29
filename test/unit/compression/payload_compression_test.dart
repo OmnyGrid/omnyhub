@@ -25,7 +25,7 @@ Uint8List _noise(int length) {
 
 /// [data] deflated behind a length field that states [length].
 Uint8List _stating(int length, List<int> data) {
-  final deflated = ZLibCodec(raw: true).encode(data);
+  final deflated = ZLibCodec().encode(data);
   final out = Uint8List(4 + deflated.length);
   ByteData.sublistView(out).setUint32(0, length);
   out.setAll(4, deflated);
@@ -63,7 +63,9 @@ void main() {
       const hello = 'hello hello hello hello';
       final published = Uint8List.fromList([
         0, 0, 0, 23, // the length, big-endian
+        0x78, 0x9c, // zlib header
         0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0xc8, 0x40, 0x27, 0x01, // DEFLATE
+        0x68, 0x03, 0x08, 0xb1, // checksum
       ]);
       expect(PayloadCompression.deflate, 'deflate');
       expect(
@@ -72,7 +74,7 @@ void main() {
       );
       final made = PayloadCompression.compress(utf8.encode(hello));
       expect(made.sublist(0, 4), [0, 0, 0, 23]);
-      expect(ZLibDecoder(raw: true).convert(made.sublist(4)), hello.codeUnits);
+      expect(ZLibDecoder().convert(made.sublist(4)), hello.codeUnits);
     });
 
     test('reads a payload that is a view into a larger buffer', () {
@@ -118,8 +120,25 @@ void main() {
       refuses(_stating(101, _text(100)));
     });
 
-    test('refuses corrupt data', () {
+    test('refuses data that is no zlib stream', () {
       refuses(Uint8List.fromList([0, 0, 1, 0, ..._noise(500)]));
+    });
+
+    test('never returns wrong data when a bit was changed', () {
+      // Many changes still decode, to the right length but other bytes: only
+      // the checksum tells. Text with some variety, so that they do occur.
+      final text = utf8.encode([for (var i = 0; i < 60; i++) 'n$i'].join(' '));
+      final good = PayloadCompression.compress(text);
+      for (var bit = 0; bit < good.length * 8; bit++) {
+        final changed = Uint8List.fromList(good)..[bit >> 3] ^= 1 << (bit & 7);
+        Uint8List? result;
+        try {
+          result = PayloadCompression.decompress(changed, maxLength: _limit);
+        } on ProtocolException {
+          continue;
+        }
+        expect(result, text, reason: 'bit $bit');
+      }
     });
   });
 
