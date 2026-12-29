@@ -413,6 +413,10 @@ class OmnyHub {
     } on UnauthorizedException {
       await connection.close(WsCloseCodes.unauthorized, 'Unauthorized');
       return;
+    } on HubException catch (e) {
+      // Another refusal (rate limited, banned), not a fault of the hub.
+      await connection.close(WsCloseCodes.forException(e), e.message);
+      return;
     }
     final context = RouteContext.fromRequest(request);
     final route = router.resolve(context, _routes);
@@ -428,8 +432,13 @@ class OmnyHub {
       return;
     }
     final effectiveAuthorizer = route.authorizer ?? authorizer;
-    if (!await effectiveAuthorizer.authorize(request.principal, context)) {
-      await connection.close(WsCloseCodes.forbidden, 'Forbidden');
+    try {
+      if (!await effectiveAuthorizer.authorize(request.principal, context)) {
+        await connection.close(WsCloseCodes.forbidden, 'Forbidden');
+        return;
+      }
+    } on HubException catch (e) {
+      await connection.close(WsCloseCodes.forException(e), e.message);
       return;
     }
     // Optional in-band connection authentication (challenge/response handshake).

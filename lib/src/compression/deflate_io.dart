@@ -4,17 +4,18 @@ import 'dart:typed_data';
 /// Whether this platform has a synchronous DEFLATE.
 const bool deflateSupported = true;
 
-/// Compresses [data] into a raw DEFLATE stream.
+/// Compresses [data] into a zlib stream: DEFLATE with a checksum of the data.
 List<int> deflateBytes(Uint8List data, {required int level}) =>
-    ZLibCodec(level: level, raw: true).encoder.convert(data);
+    ZLibCodec(level: level).encoder.convert(data);
 
-/// Decompresses the raw DEFLATE stream [data], giving up once the result
-/// exceeds [stopAfter] bytes; the caller tells by its length.
+/// Decompresses the zlib stream [data], giving up once the result exceeds
+/// [stopAfter] bytes; the caller tells by its length.
 ///
-/// Throws a [FormatException] when [data] is corrupt. A stream that ends early
-/// is *not* reported: the result is just shorter.
+/// Throws a [FormatException] when [data] is corrupt, which includes a result
+/// that does not match its checksum. A stream that ends early is *not*
+/// reported: the result is just shorter.
 Uint8List inflateBytes(Uint8List data, {required int stopAfter}) {
-  final filter = RawZLibFilter.inflateFilter(raw: true);
+  final filter = RawZLibFilter.inflateFilter();
   final out = BytesBuilder(copy: false);
   filter.process(data, 0, data.length);
   // The filter hands out its result in small blocks, so too much data is caught
