@@ -87,9 +87,19 @@ class ProxyService extends ServiceBase {
       ..followRedirects = false;
     _copyRequestHeaders(request, outgoing.headers, target);
 
+    var requestBody = request.read();
+    if (request.method == 'GET' || request.method == 'HEAD') {
+      // These rarely have a body, so `package:http` 1.7.0 and later refuses to
+      // send one unless its framing is stated. But stating it without a body
+      // would make some servers refuse the request.
+      final (start, all) = await _peek(requestBody, of: 'Request');
+      requestBody = all;
+      if (start.isNotEmpty) outgoing.headers['transfer-encoding'] = 'chunked';
+    }
+
     // Stream the request body up to the upstream.
     unawaited(
-      outgoing.sink.addStream(request.read()).whenComplete(outgoing.sink.close),
+      outgoing.sink.addStream(requestBody).whenComplete(outgoing.sink.close),
     );
 
     final http.StreamedResponse response;
@@ -105,7 +115,10 @@ class ProxyService extends ServiceBase {
         GzipPolicy.isGzip(headers['content-encoding']) &&
         request.method != 'HEAD' &&
         response.statusCode != 304) {
-      final (start, rest) = await _peek(response.stream);
+      final (start, rest) = await _peek(
+        response.stream,
+        of: 'Upstream response',
+      );
       body = rest;
       if (!GzipPolicy.looksGzipped(start)) {
         // The given client decompressed it. Neither header is true any more.
@@ -122,11 +135,13 @@ class ProxyService extends ServiceBase {
   }
 
   /// The first two bytes of [body], or fewer if it is shorter, and all of [body]
-  /// again. Used by [handle] to see whether a body is still gzipped, since a
-  /// client does not say so.
+  /// again. Used by [handle] to see whether a request has a body at all, and
+  /// whether that of a response is still gzipped, since a client does not say so.
+  /// [of] names the body in the error thrown if it fails.
   static Future<(List<int>, Stream<List<int>>)> _peek(
-    Stream<List<int>> body,
-  ) async {
+    Stream<List<int>> body, {
+    required String of,
+  }) async {
     final chunks = StreamIterator(body);
     final start = BytesBuilder();
     try {
@@ -134,7 +149,7 @@ class ProxyService extends ServiceBase {
         start.add(chunks.current);
       }
     } on Object catch (e) {
-      throw ProxyException(message: 'Upstream response failed: $e');
+      throw ProxyException(message: '$of failed: $e');
     }
     final read = start.takeBytes();
     return (read, streamFrom(read, chunks));

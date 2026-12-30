@@ -34,9 +34,17 @@
   response is passed on decompressed, with matching headers.
 - `ProxyService` no longer asks the upstream for gzip on behalf of a client that
   did not.
+- **`ProxyService` passes on a `GET` or `HEAD` with a body again.** `http` 1.7.0
+  refuses to send those as before, so the caller got a `502`. Older omnyhub
+  versions have this problem as soon as they are installed with `http` 1.7.0.
 - **A response body that fails while it is sent no longer ends the process**, for
   example when an upstream breaks off. It ends that connection, and the error is
   written to `stderr`.
+
+### Changed
+
+- Dependencies: `http: ^1.7.0`; dev: `dependency_validator: ^5.1.1`,
+  `test: ^1.34.0`.
 
 ### Tests
 
@@ -45,7 +53,8 @@
 - `test/integration/hub/gzip_test.dart` checks a real hub with ordinary clients,
   CORS, live events, uploads, and a shared cache.
 - `test/integration/proxy/reverse_proxy_gzip_test.dart` checks compressed
-  responses through a proxy, with each kind of client.
+  responses through a proxy, with each kind of client, and
+  `reverse_proxy_request_body_test.dart` request bodies with each method.
   `http_transport_test.dart` checks bodies that fail.
 
 ---
