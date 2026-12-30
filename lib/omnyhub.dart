@@ -42,6 +42,7 @@ export 'src/compression/payload_compression.dart';
 
 // HTTP model.
 export 'src/http/cors.dart';
+export 'src/http/gzip.dart';
 export 'src/http/handler.dart';
 export 'src/http/hub_request.dart';
 export 'src/http/hub_response.dart';

@@ -169,18 +169,27 @@ class HttpTransport implements Transport {
   /// harmful: caches merge a `304`'s fields into the stored response, so a
   /// relayed `304` labelled `text/plain` would relabel a cached `text/html`
   /// page.
+  ///
+  /// A body that fails while it is sent (an upstream that breaks off, or a wrong
+  /// `Content-Length`) ends that connection. The status is sent by then, so this
+  /// is how the client learns of it. Uncaught, the error would end the process.
   void _serveRequests(Stream<HttpRequest> requests) {
-    requests.listen(
-      (io) => shelf_io.handleRequest(io, (request) async {
-        final response = await _handle(request);
-        final status = response.statusCode;
-        if ((status == 204 || status == 304) &&
-            !response.headers.containsKey(HttpHeaders.contentTypeHeader)) {
-          io.response.headers.removeAll(HttpHeaders.contentTypeHeader);
-        }
-        return response;
-      }),
-    );
+    requests.listen((io) async {
+      try {
+        await shelf_io.handleRequest(io, (request) async {
+          final response = await _handle(request);
+          final status = response.statusCode;
+          if ((status == 204 || status == 304) &&
+              !response.headers.containsKey(HttpHeaders.contentTypeHeader)) {
+            io.response.headers.removeAll(HttpHeaders.contentTypeHeader);
+          }
+          return response;
+        });
+      } on Object catch (e) {
+        // Where shelf reports the errors of handlers too.
+        stderr.writeln('Response to ${io.method} ${io.uri.path} failed: $e');
+      }
+    });
   }
 
   Future<shelf.Response> _handle(shelf.Request request) async {

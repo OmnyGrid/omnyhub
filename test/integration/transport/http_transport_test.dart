@@ -140,6 +140,36 @@ void main() {
     });
   });
 
+  test('a body that fails ends its connection, not the server', () async {
+    Stream<List<int>> failing() async* {
+      yield utf8.encode('start');
+      throw StateError('source failed');
+    }
+
+    final server = HttpTransport.http(address: '127.0.0.1', port: 0);
+    addTearDown(() => server.close(force: true));
+    await server.bind(
+      onRequest: (request) async => switch (request.path) {
+        '/fails' => HubResponse.stream(failing()),
+        '/long' => HubResponse.stream(
+          Stream.value(utf8.encode('longer than announced')),
+          headers: {'content-length': '3'},
+        ),
+        _ => HubResponse.text('ok'),
+      },
+    );
+    final base = 'http://127.0.0.1:${server.port}';
+    // An uncaught error would also fail this test.
+    for (final path in ['/fails', '/long']) {
+      await expectLater(
+        http.get(Uri.parse('$base$path')).timeout(const Duration(seconds: 5)),
+        throwsA(isA<http.ClientException>()),
+        reason: path,
+      );
+      expect((await http.get(Uri.parse('$base/ok'))).body, 'ok');
+    }
+  });
+
   group('HttpTransport (TLS)', () {
     late HttpTransport transport;
     late int port;

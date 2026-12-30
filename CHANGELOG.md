@@ -1,3 +1,64 @@
+## 1.11.0
+
+### Added
+
+- **Gzip for HTTP.** Everything is opt-in; an existing hub sends what it did.
+  - `gzipResponses()` is middleware that compresses the text responses of any
+    service while they are streamed. It leaves alone live streams such as
+    Server-Sent Events, partial content, bodies that are encoded already, and
+    `Cache-Control: no-transform`.
+  - `gzipBytesResponse()` builds one response, for a service that knows better
+    what it is sending. It skips small bodies, file types that are compressed
+    already, and gzip data under any name. Both set `Vary: Accept-Encoding` and
+    respect a client that refuses gzip (`gzip;q=0`).
+  - `HubRequest.readDecodedBytes(maxLength: …)` reads a body that may be
+    gzipped. The limit holds for what is received and for what it decompresses
+    to, and stops early. Failures have their own status: `413` for too large,
+    `400` for invalid gzip data, `415` for another encoding.
+  - `GzipPolicy` says what is worth compressing (size, file type, level) and has
+    `encode` and `decode` for other transports. `decode` takes a limit and
+    refuses data that was changed or cut off, where `gzip.decode` can return a
+    part of it without an error. It also refuses several gzip streams joined
+    together.
+  - `package:omnyhub/omnyhub_gzip.dart` exports `GzipPolicy` on its own, for
+    clients that should not load the server code.
+- `ErrorCodes.payloadTooLarge` and `ErrorCodes.unsupportedEncoding`.
+
+### Fixed
+
+- **`ProxyService` passes on gzipped responses correctly.** It decompressed them
+  but kept their headers, so a browser got plain data labelled gzip and could not
+  read it. If the upstream sent a `Content-Length`, the longer body even ended
+  the process. Bodies now pass through as they are. If you give `ProxyService`
+  your own `client`, prefer one with `autoUncompress = false`; with another, the
+  response is passed on decompressed, with matching headers.
+- `ProxyService` no longer asks the upstream for gzip on behalf of a client that
+  did not.
+- **`ProxyService` passes on a `GET` or `HEAD` with a body again.** `http` 1.7.0
+  refuses to send those as before, so the caller got a `502`. Older omnyhub
+  versions have this problem as soon as they are installed with `http` 1.7.0.
+- **A response body that fails while it is sent no longer ends the process**, for
+  example when an upstream breaks off. It ends that connection, and the error is
+  written to `stderr`.
+
+### Changed
+
+- Dependencies: `http: ^1.7.0`; dev: `dependency_validator: ^5.1.1`,
+  `test: ^1.34.0`.
+
+### Tests
+
+- `test/unit/http/gzip_test.dart` checks the policy, limits, every way to damage
+  gzip data, the headers, and what the middleware leaves alone.
+- `test/integration/hub/gzip_test.dart` checks a real hub with ordinary clients,
+  CORS, live events, uploads, and a shared cache.
+- `test/integration/proxy/reverse_proxy_gzip_test.dart` checks compressed
+  responses through a proxy, with each kind of client, and
+  `reverse_proxy_request_body_test.dart` request bodies with each method.
+  `http_transport_test.dart` checks bodies that fail.
+
+---
+
 ## 1.10.0
 
 ### Added
