@@ -211,6 +211,21 @@ class _SniTls implements TlsProvider, SniTlsProvider {
 
 void main() {
   group('negotiation', () {
+    test('http and https have the same defaults, as documented', () {
+      for (final transport in [
+        HttpTransport.http(port: 0),
+        HttpTransport.https(port: 0, tls: _localhostTls()),
+      ]) {
+        final name = transport.protocol.name;
+        expect(transport.webSocketCompression, isFalse, reason: name);
+        expect(
+          transport.webSocketMaxMessageBytes,
+          8 * 1024 * 1024,
+          reason: name,
+        );
+      }
+    });
+
     test('is off by default', () async {
       final transport = HttpTransport.http(address: '127.0.0.1', port: 0);
       expect(transport.webSocketCompression, isFalse);
