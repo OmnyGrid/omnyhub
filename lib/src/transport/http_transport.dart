@@ -223,10 +223,14 @@ class HttpTransport implements Transport {
   /// relayed `304` labelled `text/plain` would relabel a cached `text/html`
   /// page.
   ///
+  /// A body that fails while it is sent (an upstream that breaks off, or a wrong
+  /// `Content-Length`) ends that connection. The status is sent by then, so this
+  /// is how the client learns of it. Uncaught, the error would end the process.
+  ///
   /// WebSocket upgrades that will be compressed skip shelf: see
   /// [_upgradeCompressed].
   void _serveRequests(Stream<HttpRequest> requests) {
-    requests.listen((io) {
+    requests.listen((io) async {
       final onUpgrade = _onUpgrade;
       if (webSocketCompression &&
           onUpgrade != null &&
@@ -235,8 +239,8 @@ class HttpTransport implements Transport {
         unawaited(_upgradeCompressed(io, onUpgrade));
         return;
       }
-      unawaited(
-        shelf_io.handleRequest(io, (request) async {
+      try {
+        await shelf_io.handleRequest(io, (request) async {
           final response = await _handle(request);
           final status = response.statusCode;
           if ((status == 204 || status == 304) &&
@@ -244,8 +248,11 @@ class HttpTransport implements Transport {
             io.response.headers.removeAll(HttpHeaders.contentTypeHeader);
           }
           return response;
-        }),
-      );
+        });
+      } on Object catch (e) {
+        // Where shelf reports the errors of handlers too.
+        stderr.writeln('Response to ${io.method} ${io.uri.path} failed: $e');
+      }
     });
   }
 

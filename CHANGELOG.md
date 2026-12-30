@@ -54,9 +54,24 @@
     `400` for invalid gzip data, `415` for another encoding.
   - `GzipPolicy` says what is worth compressing (size, file type, level) and has
     `encode` and `decode` for other transports. `decode` takes a limit and
-    refuses data that is cut off, changed, or followed by other data, all of
-    which `dart:io` returns silently as a shorter result.
+    refuses data that was changed or cut off, where `gzip.decode` can return a
+    part of it without an error. It also refuses several gzip streams joined
+    together.
 - `ErrorCodes.payloadTooLarge` and `ErrorCodes.unsupportedEncoding`.
+
+### Fixed
+
+- **`ProxyService` passes on gzipped responses correctly.** It decompressed them
+  but kept their headers, so a browser got plain data labelled gzip and could not
+  read it. If the upstream sent a `Content-Length`, the longer body even ended
+  the process. Bodies now pass through as they are. If you give `ProxyService`
+  your own `client`, prefer one with `autoUncompress = false`; with another, the
+  response is passed on decompressed, with matching headers.
+- `ProxyService` no longer asks the upstream for gzip on behalf of a client that
+  did not.
+- **A response body that fails while it is sent no longer ends the process**, for
+  example when an upstream breaks off. It ends that connection, and the error is
+  written to `stderr`.
 
 ### Tests
 
@@ -64,6 +79,9 @@
   gzip data, the headers, and what the middleware leaves alone.
 - `test/integration/hub/gzip_test.dart` checks a real hub with ordinary clients,
   CORS, live events, uploads, and a shared cache.
+- `test/integration/proxy/reverse_proxy_gzip_test.dart` checks compressed
+  responses through a proxy, with each kind of client.
+  `http_transport_test.dart` checks bodies that fail.
 
 ---
 

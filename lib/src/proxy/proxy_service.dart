@@ -1,12 +1,17 @@
 import 'dart:async';
+import 'dart:io' show HttpClient;
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 
 import '../core/connection.dart';
 import '../core/transport_protocol.dart';
 import '../core/ws_close.dart';
+import '../http/gzip.dart';
 import '../http/hub_request.dart';
 import '../http/hub_response.dart';
+import '../http/stream_from.dart';
 import '../service/service.dart';
 import '../shared/errors/hub_exception.dart';
 import '../transport/web_socket_connection.dart';
@@ -51,8 +56,12 @@ class ProxyService extends ServiceBase {
   /// Creates a reverse proxy to [upstream].
   ///
   /// Provide a [client] to share an HTTP client (it will not be closed on
-  /// [stop]); otherwise one is created and owned. [mount] is the local path the
-  /// proxy is hosted at when registered via `registerService`.
+  /// [stop]); otherwise one is created and owned. A shared one should not
+  /// decompress bodies: `IOClient(HttpClient()..autoUncompress = false)`. If it
+  /// does, a gzipped response is passed on decompressed.
+  ///
+  /// [mount] is the local path the proxy is hosted at when registered via
+  /// `registerService`.
   ProxyService(
     this.upstream, {
     required super.name,
@@ -60,8 +69,16 @@ class ProxyService extends ServiceBase {
     this.stripPrefix,
     this.forwardWebSocket = true,
     http.Client? client,
-  }) : _client = client ?? http.Client(),
+  }) : _client = client ?? _passThroughClient(),
        _ownsClient = client == null;
+
+  /// The client used when none is given: it hands over bodies as they arrive.
+  ///
+  /// By default `dart:io` decompresses a gzipped body but leaves its headers as
+  /// they were. Passed on like that, the caller gets plain data labelled gzip,
+  /// with the length of the compressed body.
+  static http.Client _passThroughClient() =>
+      IOClient(HttpClient()..autoUncompress = false);
 
   @override
   Future<HubResponse> handle(HubRequest request) async {
@@ -82,11 +99,45 @@ class ProxyService extends ServiceBase {
       throw ProxyException(message: 'Upstream request failed: $e');
     }
 
+    final headers = _filterResponseHeaders(response.headers);
+    Stream<List<int>> body = response.stream;
+    if (!_ownsClient &&
+        GzipPolicy.isGzip(headers['content-encoding']) &&
+        request.method != 'HEAD' &&
+        response.statusCode != 304) {
+      final (start, rest) = await _peek(response.stream);
+      body = rest;
+      if (!GzipPolicy.looksGzipped(start)) {
+        // The given client decompressed it. Neither header is true any more.
+        headers
+          ..remove('content-encoding')
+          ..remove('content-length');
+      }
+    }
     return HubResponse.stream(
-      response.stream,
+      body,
       statusCode: response.statusCode,
-      headers: _filterResponseHeaders(response.headers),
+      headers: headers,
     );
+  }
+
+  /// The first two bytes of [body], or fewer if it is shorter, and all of [body]
+  /// again. Used by [handle] to see whether a body is still gzipped, since a
+  /// client does not say so.
+  static Future<(List<int>, Stream<List<int>>)> _peek(
+    Stream<List<int>> body,
+  ) async {
+    final chunks = StreamIterator(body);
+    final start = BytesBuilder();
+    try {
+      while (start.length < 2 && await chunks.moveNext()) {
+        start.add(chunks.current);
+      }
+    } on Object catch (e) {
+      throw ProxyException(message: 'Upstream response failed: $e');
+    }
+    final read = start.takeBytes();
+    return (read, streamFrom(read, chunks));
   }
 
   @override
@@ -175,6 +226,8 @@ class ProxyService extends ServiceBase {
       }
       out[entry.key] = entry.value;
     }
+    // Otherwise `dart:io` asks for gzip, which this caller may not understand.
+    out.putIfAbsent('accept-encoding', () => 'identity');
     out['host'] = target.hasPort
         ? '${target.host}:${target.port}'
         : target.host;

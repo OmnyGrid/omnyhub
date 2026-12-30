@@ -291,18 +291,46 @@ void main() {
         text,
         contentType: 'text/plain',
         statusCode: 201,
-        headers: {'X-Other': '1', 'Vary': 'Origin'},
+        headers: {
+          'X-Other': '1',
+          'Vary': 'Origin',
+          'ETag': '"v1"',
+          'Content-Length': '${text.length}',
+        },
       );
-      final body = await response.readBytes();
-      expect(gzip.decode(body), text);
+      expect(gzip.decode(await response.readBytes()), text);
       expect(response.statusCode, 201);
+      // No length: older proxies would pass it on with a decompressed body.
       expect(response.headers, {
         'content-type': 'text/plain',
         'content-encoding': 'gzip',
-        'content-length': '${body.length}',
         'vary': 'Origin, Accept-Encoding',
         'x-other': '1',
+        'etag': 'W/"v1"',
       });
+    });
+
+    test('respects headers and statuses that rule it out', () async {
+      for (final (statusCode, headers) in [
+        (200, {'Content-Encoding': 'br'}),
+        (200, {'Cache-Control': 'no-transform'}),
+        (206, {'Content-Range': 'bytes 0-11999/20000'}),
+      ]) {
+        final response = gzipBytesResponse(
+          _request(),
+          text,
+          statusCode: statusCode,
+          headers: {...headers, 'ETag': '"v1"'},
+        );
+        expect(await response.readBytes(), text, reason: '$headers');
+        expect(response.headers, {
+          'content-type': 'application/octet-stream',
+          'content-length': '${text.length}',
+          'etag': '"v1"',
+          for (final MapEntry(:key, :value) in headers.entries)
+            key.toLowerCase(): value,
+        });
+      }
     });
 
     test('sends the plain bytes otherwise', () async {
@@ -396,7 +424,6 @@ void main() {
         ('events', html(type: 'text/event-stream')),
         ('live', html(bufferOutput: false)),
         ('partial', html(statusCode: 206)),
-        ('not modified', html(statusCode: 304)),
         ('range', html(headers: {'content-range': 'bytes 0-1/2'})),
         ('encoded', html(headers: {'content-encoding': 'br'})),
         ('fixed', html(headers: {'cache-control': 'public, No-Transform'})),
@@ -405,13 +432,31 @@ void main() {
       }
       final response = html();
       expect(
-        await through(response, request: _request(method: 'HEAD')),
-        same(response),
-      );
-      expect(
         await through(response, policy: GzipPolicy.disabled),
         same(response),
       );
+    });
+
+    test('adds only Vary to an answer without a body', () async {
+      const given = {'etag': '"v1"', 'vary': 'Origin'};
+      const html = {...given, 'content-type': 'text/html'};
+      const image = {...given, 'content-type': 'image/png'};
+      for (final (method, statusCode, headers, varies) in [
+        ('HEAD', 200, {...html, 'content-length': '5000'}, true),
+        ('HEAD', 200, image, false),
+        ('GET', 304, given, true),
+        ('GET', 304, html, true),
+        ('GET', 304, image, false),
+      ]) {
+        final response = await through(
+          HubResponse(statusCode: statusCode, headers: headers),
+          request: _request(method: method),
+        );
+        expect(response.headers, {
+          ...headers,
+          'vary': varies ? 'Origin, Accept-Encoding' : 'Origin',
+        }, reason: '$method $statusCode $headers');
+      }
     });
 
     test('sends plain text to a client that refuses gzip', () async {
