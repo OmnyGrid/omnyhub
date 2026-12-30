@@ -54,9 +54,8 @@ void main() {
       final handler = cors(allowedOrigins: [_app])(
         (_) async => HubResponse.text('x'),
       );
-      final allowed = (await handler(
-        preflight(),
-      )).headers['access-control-allow-headers']!;
+      final allowed = (await handler(preflight()))
+          .headers['access-control-allow-headers']!;
 
       expect(allowed, contains('authorization'));
       expect(allowed, contains('x-omny-principal'));

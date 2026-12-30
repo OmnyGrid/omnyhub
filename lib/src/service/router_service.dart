@@ -5,11 +5,10 @@ import 'service.dart';
 
 /// Handles a request whose path matched a [PathPattern], with the captured
 /// [params].
-typedef ParamRequestHandler =
-    Future<HubResponse> Function(
-      HubRequest request,
-      Map<String, String> params,
-    );
+typedef ParamRequestHandler = Future<HubResponse> Function(
+  HubRequest request,
+  Map<String, String> params,
+);
 
 /// A [Service] that dispatches to sub-routes by HTTP method and a
 /// [PathPattern], exposing captured path parameters — the intra-service

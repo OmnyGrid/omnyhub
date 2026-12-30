@@ -20,17 +20,15 @@ Map<String, dynamic> envelopeOf(NodeControlMessage message) {
 void main() {
   group('Heartbeat payload', () {
     test('round-trips application data piggy-backed on the beat', () {
-      final decoded =
-          roundTrip(
-                const Heartbeat(
-                  7,
-                  payload: {
-                    'cpu': 0.42,
-                    'memory': {'usedBytes': 1024},
-                  },
-                ),
-              )
-              as Heartbeat;
+      final decoded = roundTrip(
+        const Heartbeat(
+          7,
+          payload: {
+            'cpu': 0.42,
+            'memory': {'usedBytes': 1024},
+          },
+        ),
+      ) as Heartbeat;
 
       expect(decoded.seq, 7);
       expect(decoded.payload['cpu'], 0.42);
@@ -54,16 +52,14 @@ void main() {
 
   group('NodeNotify', () {
     test('round-trips action and payload', () {
-      final decoded =
-          roundTrip(
-                const NodeNotify(
-                  'logs',
-                  payload: {
-                    'lines': ['a', 'b'],
-                  },
-                ),
-              )
-              as NodeNotify;
+      final decoded = roundTrip(
+        const NodeNotify(
+          'logs',
+          payload: {
+            'lines': ['a', 'b'],
+          },
+        ),
+      ) as NodeNotify;
 
       expect(decoded.action, 'logs');
       expect(decoded.payload['lines'], ['a', 'b']);

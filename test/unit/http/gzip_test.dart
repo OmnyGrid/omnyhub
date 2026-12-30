@@ -127,9 +127,8 @@ void main() {
       expect(
         () => GzipPolicy.decode(packed, maxLength: text.length - 1),
         throwsA(
-          _status(
-            413,
-          ).having((e) => e.code, 'code', ErrorCodes.payloadTooLarge),
+          _status(413)
+              .having((e) => e.code, 'code', ErrorCodes.payloadTooLarge),
         ),
       );
       expect(GzipPolicy.decode(packed, maxLength: null), text);

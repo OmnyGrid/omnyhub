@@ -48,8 +48,10 @@ class HttpRelayTimeouts {
 }
 
 /// Starts a one-shot timer; injectable for tests.
-typedef RelayTimerFactory =
-    Timer Function(Duration duration, void Function() callback);
+typedef RelayTimerFactory = Timer Function(
+  Duration duration,
+  void Function() callback,
+);
 
 /// An HTTP/1.x relay for one client connection over a raw byte stream — the
 /// shape of a TCP tunnel carrying HTTP — adding optional caching and timeouts.

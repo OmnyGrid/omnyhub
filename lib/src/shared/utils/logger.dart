@@ -119,9 +119,8 @@ class StructuredLogger with LoggerBase implements Logger {
   StructuredLogger({
     IOSink? sink,
     this.minLevel = LogLevel.info,
-    Map<String, Object?> base = const {},
-  }) : sink = sink ?? stderr,
-       _base = base;
+    this._base = const {},
+  }) : sink = sink ?? stderr;
 
   @override
   void log(

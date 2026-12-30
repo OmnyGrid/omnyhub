@@ -26,12 +26,11 @@ import 'node_registry.dart';
 /// node→hub RPC — the gateway rejects requests from unregistered connections
 /// before reaching this handler — so [from] is always a live, registered node
 /// and its [RegisteredNode.principal] can be trusted for authorization.
-typedef HubActionHandler =
-    Future<Map<String, dynamic>> Function(
-      String action,
-      Map<String, dynamic> payload,
-      RegisteredNode from,
-    );
+typedef HubActionHandler = Future<Map<String, dynamic>> Function(
+  String action,
+  Map<String, dynamic> payload,
+  RegisteredNode from,
+);
 
 /// Decides whether a node registration is accepted, and what to send back.
 ///
@@ -43,12 +42,11 @@ typedef HubActionHandler =
 ///
 /// Throw a [HubException] to **reject**: the hub replies [NodeErrorMessage] and
 /// closes the connection without registering.
-typedef NodeRegistrationHandler =
-    Future<Map<String, dynamic>> Function(
-      NodeDescriptor descriptor,
-      Map<String, dynamic> payload,
-      Principal? principal,
-    );
+typedef NodeRegistrationHandler = Future<Map<String, dynamic>> Function(
+  NodeDescriptor descriptor,
+  Map<String, dynamic> payload,
+  Principal? principal,
+);
 
 /// Matches a node against an application-defined [NodeQuery.filter].
 ///
@@ -73,26 +71,29 @@ typedef HeartbeatHandler = void Function(RegisteredNode node, Heartbeat beat);
 ///
 /// The fire-and-forget counterpart of [HubActionHandler]. Like node→hub RPC,
 /// only registered nodes may push, so [from] is always a live registration.
-typedef NotifyHandler =
-    void Function(
-      String action,
-      Map<String, dynamic> payload,
-      RegisteredNode from,
-    );
+typedef NotifyHandler = void Function(
+  String action,
+  Map<String, dynamic> payload,
+  RegisteredNode from,
+);
 
 /// Observes a node's control connection opening, before it registers.
 ///
 /// Fires for *every* accepted connection, including one that never sends
 /// [NodeRegister] — the registry's events cannot see those.
-typedef NodeConnectHandler =
-    void Function(Connection connection, HubRequest request);
+typedef NodeConnectHandler = void Function(
+  Connection connection,
+  HubRequest request,
+);
 
 /// Observes a node's control connection closing, before the gateway disposes of
 /// the registration.
 ///
 /// [node] is `null` if the connection dropped before it ever registered.
-typedef NodeDisconnectHandler =
-    void Function(RegisteredNode? node, Connection connection);
+typedef NodeDisconnectHandler = void Function(
+  RegisteredNode? node,
+  Connection connection,
+);
 
 /// Observes a node being dropped by the heartbeat monitor, before the gateway
 /// disposes of the registration.

@@ -23,9 +23,8 @@ void main() {
     addTearDown(dir.cleanup);
     final certPath = dir.resolve('cert.pem');
     final keyPath = dir.resolve('key.pem');
-    final certBytes = File(
-      'test/support/certs/localhost.crt',
-    ).readAsBytesSync();
+    final certBytes = File('test/support/certs/localhost.crt')
+        .readAsBytesSync();
     final keyBytes = File('test/support/certs/localhost.key').readAsBytesSync();
     File(certPath).writeAsBytesSync(certBytes);
     File(keyPath).writeAsBytesSync(keyBytes);
@@ -47,12 +46,10 @@ void main() {
   test('directory layout resolves fullchain/privkey', () async {
     final dir = await TempDir.create();
     addTearDown(dir.cleanup);
-    File(
-      'test/support/certs/localhost.crt',
-    ).copySync(dir.resolve('fullchain.pem'));
-    File(
-      'test/support/certs/localhost.key',
-    ).copySync(dir.resolve('privkey.pem'));
+    File('test/support/certs/localhost.crt')
+        .copySync(dir.resolve('fullchain.pem'));
+    File('test/support/certs/localhost.key')
+        .copySync(dir.resolve('privkey.pem'));
     final tls = ReloadableFileTls.directory(dir.path);
     expect(tls.securityContext(), isNotNull);
   });

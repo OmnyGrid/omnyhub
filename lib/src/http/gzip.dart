@@ -147,9 +147,8 @@ class GzipPolicy {
       throw ValidationException('Corrupt gzip data: ${e.message}');
     }
     // The stream ends with the length of the result, modulo 2^32.
-    final storedLength = ByteData.sublistView(
-      data,
-    ).getUint32(data.length - 4, Endian.little);
+    final storedLength = ByteData.sublistView(data)
+        .getUint32(data.length - 4, Endian.little);
     if (storedLength != out.length & 0xffffffff ||
         !_expectsMore(filter, wrongByte: data[last] ^ 1)) {
       throw const ValidationException(
@@ -395,9 +394,8 @@ Middleware gzipResponses({GzipPolicy? policy}) {
     return _replace(
       response,
       _encodedHeaders(headers),
-      GZipCodec(
-        level: gzip.level,
-      ).encoder.bind(streamFrom(start.takeBytes(), body)),
+      GZipCodec(level: gzip.level).encoder
+          .bind(streamFrom(start.takeBytes(), body)),
     );
   };
 }

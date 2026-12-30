@@ -106,9 +106,8 @@ void main() {
   );
 
   test('IPv6 clients are bracketed and quoted in Forwarded', () {
-    final out = const ForwardedHeaders(
-      clientAddress: '2001:db8::1',
-    ).apply(plain);
+    final out = const ForwardedHeaders(clientAddress: '2001:db8::1')
+        .apply(plain);
     expect(value(out, 'X-Forwarded-For'), '2001:db8::1');
     expect(value(out, 'Forwarded'), startsWith('for="[2001:db8::1]";'));
   });
@@ -130,9 +129,8 @@ void main() {
   });
 
   test('strips control characters so a value cannot inject a header line', () {
-    final out = const ForwardedHeaders(
-      extra: {'X-Ctx': 'ok\r\nX-Evil: 1'},
-    ).apply(plain);
+    final out = const ForwardedHeaders(extra: {'X-Ctx': 'ok\r\nX-Evil: 1'})
+        .apply(plain);
     expect(value(out, 'X-Ctx'), 'okX-Evil: 1');
     expect(value(out, 'X-Evil'), isNull);
   });

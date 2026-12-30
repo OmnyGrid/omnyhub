@@ -76,18 +76,15 @@ Future<String> serveAndGet(FakeSni tls, String body) async {
 }
 
 void main() {
-  test(
-    'SNI transport serves per-host certs and falls back to the default',
-    () async {
-      // Resolver returns a certificate for the requested host.
-      final resolved = FakeSni(localhostContext());
-      expect(await serveAndGet(resolved, 'sni-ok'), 'sni-ok');
-      // The resolver was consulted with the SNI host — the SNI path is live.
-      expect(resolved.asked, contains('localhost'));
+  test('SNI transport serves per-host certs and falls back to the default', () async {
+    // Resolver returns a certificate for the requested host.
+    final resolved = FakeSni(localhostContext());
+    expect(await serveAndGet(resolved, 'sni-ok'), 'sni-ok');
+    // The resolver was consulted with the SNI host — the SNI path is live.
+    expect(resolved.asked, contains('localhost'));
 
-      // Resolver returns null; the transport serves the default context instead.
-      final fallback = FakeSni(localhostContext(), useResolver: false);
-      expect(await serveAndGet(fallback, 'default'), 'default');
-    },
-  );
+    // Resolver returns null; the transport serves the default context instead.
+    final fallback = FakeSni(localhostContext(), useResolver: false);
+    expect(await serveAndGet(fallback, 'default'), 'default');
+  });
 }

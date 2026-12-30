@@ -56,23 +56,20 @@ class HandlerService extends ServiceBase {
   final Future<void> Function()? _onStop;
 
   /// Creates a service mounted at [mount] that dispatches requests to
-  /// [handler] and, when provided, WebSocket upgrades to [onConnection].
+  /// [_handler] and, when provided, WebSocket upgrades to [_onConnection].
   ///
-  /// [handler] handles non-upgrade HTTP requests. [onConnection] handles
+  /// [_handler] handles non-upgrade HTTP requests. [_onConnection] handles
   /// WebSocket connections after the upgrade completes; omit it to reject
-  /// upgrades (see the class docs and [handlesWebSocket]). [onStart]/[onStop]
+  /// upgrades (see the class docs and [handlesWebSocket]). [_onStart]/[_onStop]
   /// run on the corresponding lifecycle transitions.
   HandlerService({
     required super.name,
     super.mount,
-    required HubRequestHandler handler,
-    ConnectionHandler? onConnection,
-    Future<void> Function()? onStart,
-    Future<void> Function()? onStop,
-  }) : _handler = handler,
-       _onConnection = onConnection,
-       _onStart = onStart,
-       _onStop = onStop;
+    required this._handler,
+    this._onConnection,
+    this._onStart,
+    this._onStop,
+  });
 
   /// Whether this service accepts WebSocket connections — i.e. an
   /// `onConnection` handler was supplied. When `false`, WebSocket upgrades

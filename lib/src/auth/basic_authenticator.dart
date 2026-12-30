@@ -6,8 +6,10 @@ import '../shared/errors/hub_exception.dart';
 import 'authenticator.dart';
 
 /// Resolves HTTP Basic credentials to a [Principal] (or `null` if invalid).
-typedef BasicResolver =
-    Future<Principal?> Function(String username, String password);
+typedef BasicResolver = Future<Principal?> Function(
+  String username,
+  String password,
+);
 
 /// Authenticates `Authorization: Basic base64(user:pass)` requests.
 ///

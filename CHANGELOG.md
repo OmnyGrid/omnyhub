@@ -1,3 +1,45 @@
+## 1.12.0
+
+### Added
+
+- **WebSocket compression: `HttpTransport(webSocketCompression: true)`.** The
+  transport can now accept the `permessage-deflate` offer that `dart:io` clients
+  (including `WebSocketConnection.connect`) and Chromium already send. It is
+  negotiated per connection and off by default.
+  - **Compatible:** `dart:io` can only negotiate
+    `permessage-deflate; client_max_window_bits` correctly. A client that offers
+    anything else, or nothing, connects uncompressed, exactly as before.
+  - **Limited:** `webSocketMaxMessageBytes` (default 8 MiB) caps a message on a
+    compressed connection after decompression, so a small message cannot
+    inflate without bound. A larger one closes that connection. Such a
+    connection also stops reading while more than that waits to be read, so
+    many small messages cannot fill the memory either. Raise the limit if your
+    clients send larger messages.
+  - It covers every message of a connection. To choose message by message, use
+    `PayloadCompression` (1.10.0) instead.
+
+### Changed
+
+- **Requires Dart 3.13**, the first SDK that can limit the size of a WebSocket
+  message. Older SDKs keep resolving to 1.11.x.
+- `HandshakeConnection` no longer reads ahead of the handshake or of a service
+  that does not listen yet, and passes on the pauses of the service's listener.
+
+### Fixed
+
+- `HandshakeConnection.close` never closed the connection if the service had
+  paused its listener or not listened yet.
+
+### Tests
+
+- `web_socket_compression_test.dart` checks which offers are accepted, messages
+  over `ws`, `wss`, a rebind and the SNI listener, the bytes on the wire, the
+  message limit, also for messages in fragments, that unread messages stop the
+  reading, corrupt data, and that services see the same request with and
+  without compression.
+
+---
+
 ## 1.11.0
 
 ### Added
