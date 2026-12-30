@@ -43,7 +43,11 @@ class _FakeWebSocket extends StreamView<dynamic> implements WebSocket {
     closeCalls++;
     closedWith = code;
     closeReasonSent = reason;
+    await closeAnswered?.future;
   }
+
+  /// If set, the client takes until this completes to answer the close.
+  Completer<void>? closeAnswered;
 
   @override
   Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -198,6 +202,18 @@ void main() {
     expect(socket.closeCalls, 1);
     expect(socket.closedWith, WsCloseCodes.forbidden);
     expect(socket.closeReasonSent, hasLength(121));
+    await connection.done;
+  });
+
+  test('is closed at once, however long the client takes to answer', () async {
+    final answered = socket.closeAnswered = Completer<void>();
+    final closing = connection.close(WsCloseCodes.forbidden);
+    expect(connection.isOpen, isFalse);
+    // Does not close it a second time, and has nothing to wait for.
+    await connection.close().timeout(const Duration(seconds: 5));
+    expect(socket.closeCalls, 1);
+    answered.complete();
+    await closing;
     await connection.done;
   });
 

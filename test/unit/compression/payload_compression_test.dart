@@ -18,9 +18,29 @@ Uint8List _text(int length) => Uint8List.fromList(
 );
 
 /// [length] bytes that do not compress.
-Uint8List _noise(int length) {
-  final random = Random(7);
+Uint8List _noise(int length, {int seed = 7}) {
+  final random = Random(seed);
   return Uint8List.fromList(List.generate(length, (_) => random.nextInt(256)));
+}
+
+/// 1000 bytes that compress to exactly [compressedLength].
+///
+/// Searched for by adding noise to text, one byte at a time, since the result
+/// may differ a little between versions of zlib. It can grow by two at once, so
+/// one kind of noise may miss the wanted size.
+Uint8List _shrinkingTo(int compressedLength) {
+  for (var seed = 0; seed < 20; seed++) {
+    for (var noise = 800; noise <= 1000; noise++) {
+      final data = Uint8List.fromList([
+        ..._noise(noise, seed: seed),
+        ..._text(1000 - noise),
+      ]);
+      if (PayloadCompression.compress(data).length == compressedLength) {
+        return data;
+      }
+    }
+  }
+  throw StateError('No sample that compresses to $compressedLength bytes');
 }
 
 /// [data] deflated behind a length field that states [length].
@@ -177,6 +197,70 @@ void main() {
       expect(compressor.compress(_noise(4096)), isNull, reason: 'the retry');
       expect(compressor.compress(_text(4096)), isNull, reason: 'paused again');
       expect(compressor.compress(_text(4096)), isNotNull);
+    });
+
+    test('has the documented defaults', () {
+      final compressor = AdaptiveCompressor();
+      expect(compressor.level, 4);
+      expect(compressor.minBytes, 256);
+      expect(compressor.minSavingsPercent, 10);
+      expect(compressor.maxPoorResults, 4);
+      expect(compressor.pausedPayloads, 16);
+    });
+
+    test('refuses settings that make no sense, not the outermost ones', () {
+      for (final create in [
+        () => AdaptiveCompressor(level: 0),
+        () => AdaptiveCompressor(level: 10),
+        () => AdaptiveCompressor(minSavingsPercent: -1),
+        () => AdaptiveCompressor(minSavingsPercent: 101),
+        () => AdaptiveCompressor(maxPoorResults: 0),
+        () => AdaptiveCompressor(pausedPayloads: -1),
+      ]) {
+        expect(create, throwsA(isA<AssertionError>()));
+      }
+      for (final compressor in [
+        AdaptiveCompressor(level: 1, minSavingsPercent: 0),
+        AdaptiveCompressor(level: 9, minSavingsPercent: 100),
+      ]) {
+        expect(compressor.compress(_text(4096)), isNotNull);
+      }
+      // Without a pause, no number of poor results stops it.
+      final tireless = AdaptiveCompressor(maxPoorResults: 1, pausedPayloads: 0);
+      expect(tireless.compress(_noise(4096)), isNull);
+      expect(tireless.compress(_text(4096)), isNotNull);
+    });
+
+    test('a result is poor just below the wanted savings, not at them', () {
+      for (final (size, poor) in [(900, false), (901, true)]) {
+        final compressor = AdaptiveCompressor(
+          minSavingsPercent: 10,
+          maxPoorResults: 1,
+          pausedPayloads: 1,
+        );
+        // Smaller either way, so it is used even if it is poor.
+        expect(compressor.compress(_shrinkingTo(size)), hasLength(size));
+        // A pause shows that it counted as poor.
+        expect(
+          compressor.compress(_text(4096)),
+          poor ? isNull : isNotNull,
+          reason: '1000 bytes to $size',
+        );
+      }
+    });
+
+    test('sends a payload as is when nothing is gained', () {
+      final compressor = AdaptiveCompressor(minSavingsPercent: 0);
+      expect(compressor.compress(_shrinkingTo(999)), hasLength(999));
+      expect(compressor.compress(_shrinkingTo(1000)), isNull);
+    });
+
+    test('only poor results in a row lead to a pause', () {
+      final compressor = AdaptiveCompressor(maxPoorResults: 2);
+      for (var i = 0; i < 5; i++) {
+        expect(compressor.compress(_noise(4096)), isNull);
+        expect(compressor.compress(_text(4096)), isNotNull, reason: 'round $i');
+      }
     });
 
     test('follows its settings', () {
