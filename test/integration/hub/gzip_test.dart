@@ -130,6 +130,8 @@ void main() {
   test('HEAD keeps working', () async {
     final (response, body) = await fetch('/page', method: 'HEAD');
     expect(response.statusCode, 200);
+    expect(response.headers.value('content-encoding'), isNull);
+    expect(response.headers.value('vary'), 'Accept-Encoding');
     expect(body, isEmpty);
   });
 

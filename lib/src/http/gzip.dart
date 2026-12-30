@@ -9,6 +9,7 @@ import '../shared/errors/hub_exception.dart';
 import 'handler.dart';
 import 'hub_request.dart';
 import 'hub_response.dart';
+import 'stream_from.dart';
 import 'vary.dart';
 
 /// Decides what is worth gzipping, and does it.
@@ -107,9 +108,13 @@ class GzipPolicy {
   /// a trusted sender.
   ///
   /// Throws an [AppException] with status 413 above the limit, and a
-  /// [ValidationException] unless [bytes] is exactly one whole gzip stream.
-  /// That covers data that was changed or cut off, and several streams joined
-  /// together, of which `dart:io` would silently return only the first.
+  /// [ValidationException] unless [bytes] is exactly one whole gzip stream. That
+  /// covers data that was changed, and data that was cut off, of which
+  /// `gzip.decode` silently returns the start.
+  ///
+  /// Several gzip streams joined together (as by `cat a.gz b.gz`) are refused
+  /// too. The format allows them, but the filter that makes the limit possible
+  /// reads only the first, and an error is better than a part of the data.
   static Uint8List decode(List<int> bytes, {required int? maxLength}) {
     final data = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
     // The header (10 bytes), an empty body (2) and the trailer (8).
@@ -259,7 +264,8 @@ extension GzipRequestBody on HubRequest {
 ///
 /// For services that know what they send; [gzipResponses] does it for a whole
 /// hub. [path] is the name of the file being sent, so that types which are
-/// compressed already are left alone.
+/// compressed already are left alone. So is a response whose [headers] or
+/// [statusCode] rule compression out, such as one with a `Content-Encoding`.
 ///
 /// Data that is gzip itself is never compressed again, whatever its name. That
 /// would be wasted, and a client that decompresses by hand cannot always tell
@@ -274,31 +280,60 @@ HubResponse gzipBytesResponse(
   Map<String, String> headers = const {},
 }) {
   final gzip = policy ?? GzipPolicy.standard;
-  final worthwhile =
-      !GzipPolicy.looksGzipped(bytes) &&
-      (path == null
-          ? gzip.shouldCompressBytes(bytes.length)
-          : gzip.shouldCompress(path, bytes.length));
-  final compress =
-      worthwhile && GzipPolicy.acceptsGzip(request.header('accept-encoding'));
-  final body = compress ? gzip.encode(bytes) : bytes;
   final given = {
     for (final MapEntry(:key, :value) in headers.entries)
       key.toLowerCase(): value,
   };
+  final worthwhile =
+      _allowsEncoding(statusCode, given) &&
+      !GzipPolicy.looksGzipped(bytes) &&
+      (path == null
+          ? gzip.shouldCompressBytes(bytes.length)
+          : gzip.shouldCompress(path, bytes.length));
+  // Also on the plain one: a cache must not give it to everybody either.
+  if (worthwhile) given['vary'] = mergeVary(given['vary'], 'Accept-Encoding');
+  if (!worthwhile ||
+      !GzipPolicy.acceptsGzip(request.header('accept-encoding'))) {
+    return HubResponse.bytes(
+      bytes,
+      statusCode: statusCode,
+      contentType: contentType,
+      headers: {...given, 'content-length': '${bytes.length}'},
+    );
+  }
+  // Without the length, on purpose. A `ProxyService` before omnyhub 1.11.0
+  // decompresses the body and passes on this header with it, and its process
+  // ends when the body turns out to be longer.
   return HubResponse.bytes(
-    body,
+    gzip.encode(bytes),
     statusCode: statusCode,
     contentType: contentType,
-    headers: {
-      ...given,
-      // Known here, and otherwise the body would go out in chunks.
-      'content-length': '${body.length}',
-      if (compress) 'content-encoding': 'gzip',
-      // Also on the plain one: a cache must not give it to everybody either.
-      if (worthwhile) 'vary': mergeVary(given['vary'], 'Accept-Encoding'),
-    },
+    headers: _encodedHeaders(given),
   );
+}
+
+/// Whether a response with [statusCode] and [headers] (names in lower case) may
+/// get another encoding. Used by [gzipBytesResponse] and [gzipResponses].
+bool _allowsEncoding(int statusCode, Map<String, String> headers) =>
+    statusCode != HttpStatus.noContent &&
+    statusCode != HttpStatus.partialContent &&
+    statusCode != HttpStatus.notModified &&
+    !headers.containsKey('content-encoding') &&
+    !headers.containsKey('content-range') &&
+    !(headers['cache-control']?.toLowerCase().contains('no-transform') ??
+        false);
+
+/// [headers] (names in lower case) for the gzipped form of a body: without what
+/// describes the plain one. Used by [gzipBytesResponse] and [gzipResponses].
+Map<String, String> _encodedHeaders(Map<String, String> headers) {
+  final etag = headers['etag'];
+  return {
+    for (final MapEntry(:key, :value) in headers.entries)
+      if (key != 'content-length' && key != 'accept-ranges') key: value,
+    'content-encoding': 'gzip',
+    // A strong tag stands for the exact bytes, which are different now.
+    if (etag != null && !etag.startsWith('W/')) 'etag': 'W/$etag',
+  };
 }
 
 /// Middleware that gzips text responses (HTML, JSON, JavaScript, XML, SVG, …)
@@ -311,9 +346,9 @@ HubResponse gzipBytesResponse(
 /// );
 /// ```
 ///
-/// It does not touch what must stay as it is: `HEAD` requests, responses
-/// without a body, parts of a file (`206`), bodies that are encoded already,
-/// `Cache-Control: no-transform`, and live streams such as Server-Sent Events
+/// It does not compress what must stay as it is: responses without a body, parts
+/// of a file (`206`), bodies that are encoded already, `Cache-Control:
+/// no-transform`, and live streams such as Server-Sent Events
 /// ([HubResponse.bufferOutput] `false`). Other bodies are compressed while they
 /// are streamed.
 ///
@@ -327,7 +362,13 @@ Middleware gzipResponses({GzipPolicy? policy}) {
   final gzip = policy ?? GzipPolicy.standard;
   return (inner) => (request) async {
     final response = await inner(request);
-    if (!gzip.enabled || !_mayGzip(request, response)) return response;
+    if (!gzip.enabled) return response;
+    if (_answersWithoutBody(request, response)) {
+      return response.withHeaders({
+        'vary': mergeVary(response.headers['vary'], 'Accept-Encoding'),
+      });
+    }
+    if (!_mayGzip(request, response)) return response;
     final headers = {
       ...response.headers,
       'vary': mergeVary(response.headers['vary'], 'Accept-Encoding'),
@@ -351,36 +392,35 @@ Middleware gzipResponses({GzipPolicy? policy}) {
     if (ended && start.length < gzip.minBytes) {
       return _replace(response, headers, Stream.value(start.takeBytes()));
     }
-    final etag = headers['etag'];
     return _replace(
       response,
-      {
-        for (final MapEntry(:key, :value) in headers.entries)
-          // Both describe the uncompressed body.
-          if (key != 'content-length' && key != 'accept-ranges') key: value,
-        'content-encoding': 'gzip',
-        if (etag != null && !etag.startsWith('W/')) 'etag': 'W/$etag',
-      },
+      _encodedHeaders(headers),
       GZipCodec(
         level: gzip.level,
-      ).encoder.bind(_continued(start.takeBytes(), body)),
+      ).encoder.bind(streamFrom(start.takeBytes(), body)),
     );
   };
 }
 
 /// Whether [gzipResponses] may change [response] at all, whatever its size.
-bool _mayGzip(HubRequest request, HubResponse response) {
-  final headers = response.headers;
-  return request.method != 'HEAD' &&
-      response.statusCode != HttpStatus.noContent &&
-      response.statusCode != HttpStatus.partialContent &&
-      response.statusCode != HttpStatus.notModified &&
-      response.bufferOutput &&
-      !headers.containsKey('content-encoding') &&
-      !headers.containsKey('content-range') &&
-      !(headers['cache-control']?.toLowerCase().contains('no-transform') ??
-          false) &&
-      _isText(headers['content-type']);
+bool _mayGzip(HubRequest request, HubResponse response) =>
+    request.method != 'HEAD' &&
+    response.bufferOutput &&
+    _allowsEncoding(response.statusCode, response.headers) &&
+    _isText(response.headers['content-type']);
+
+/// Whether [response] has no body itself but stands for one that
+/// [gzipResponses] would compress. It gets the same `Vary`, since caches apply
+/// its headers to the response that they stored.
+bool _answersWithoutBody(HubRequest request, HubResponse response) {
+  final type = response.headers['content-type'];
+  if (response.statusCode == HttpStatus.notModified) {
+    // Usually without a type, so there is no telling what it stands for.
+    return type == null || _isText(type);
+  }
+  return request.method == 'HEAD' &&
+      _allowsEncoding(response.statusCode, response.headers) &&
+      _isText(type);
 }
 
 /// Whether [contentType] is text that compresses well. Used by [_mayGzip].
@@ -411,20 +451,3 @@ HubResponse _replace(
   body: body,
   bufferOutput: response.bufferOutput,
 );
-
-/// [start], which was read from [rest] already, and then the rest. Used by
-/// [gzipResponses].
-Stream<List<int>> _continued(
-  Uint8List start,
-  StreamIterator<List<int>> rest,
-) async* {
-  try {
-    yield start;
-    while (await rest.moveNext()) {
-      yield rest.current;
-    }
-  } finally {
-    // The client may leave before the end: then stop the source too.
-    await rest.cancel();
-  }
-}
