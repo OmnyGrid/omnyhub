@@ -57,6 +57,8 @@
     refuses data that was changed or cut off, where `gzip.decode` can return a
     part of it without an error. It also refuses several gzip streams joined
     together.
+  - `package:omnyhub/omnyhub_gzip.dart` exports `GzipPolicy` on its own, for
+    clients that should not load the server code.
 - `ErrorCodes.payloadTooLarge` and `ErrorCodes.unsupportedEncoding`.
 
 ### Fixed

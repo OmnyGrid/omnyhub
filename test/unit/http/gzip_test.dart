@@ -8,6 +8,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:omnyhub/omnyhub.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 HubRequest _request({
@@ -34,6 +35,32 @@ TypeMatcher<HubException> _status(int status) =>
 void main() {
   final policy = GzipPolicy.standard;
   final text = utf8.encode(_text(12000));
+
+  test('omnyhub_gzip.dart loads no transport, TLS or proxy code', () {
+    final seen = <String>{};
+    final packages = <String>{};
+    void visit(String path) {
+      if (!seen.add(path)) return;
+      final directives = RegExp(
+        r"^(?:import|export)\s+'([^']+)'",
+        multiLine: true,
+      );
+      for (final match in directives.allMatches(
+        File(path).readAsStringSync(),
+      )) {
+        final uri = match.group(1)!;
+        if (uri.startsWith('package:')) packages.add(uri.split('/').first);
+        if (uri.contains(':')) continue;
+        visit(p.normalize(p.join(p.dirname(path), uri)));
+      }
+    }
+
+    visit(p.join('lib', 'omnyhub_gzip.dart'));
+    expect(seen, contains(p.join('lib', 'src', 'http', 'gzip.dart')));
+    // Both are small; `meta` holds only annotations.
+    expect(packages, {'package:path', 'package:meta'});
+    expect(seen.where((path) => path.contains('transport${p.separator}')), []);
+  });
 
   group('what is worth compressing', () {
     test('depends on the size', () {
