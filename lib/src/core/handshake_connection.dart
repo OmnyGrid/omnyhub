@@ -21,10 +21,11 @@ class HandshakeConnection implements Connection {
   StreamController<Message>? _service;
   bool _released = false;
 
-  /// Whether [_sub] is paused because the handshake has a message to read yet.
+  /// Whether [_sub] is paused because nobody wants another message yet: the
+  /// handshake has one to read, or the service does not listen so far.
   ///
   /// Reading ahead would hide from the inner connection how much is waiting, and
-  /// so defeat its limit on what an unauthenticated peer can pile up.
+  /// so defeat its limit on what a peer can pile up.
   bool _paused = false;
 
   /// Wraps [inner], immediately subscribing to it.
@@ -53,6 +54,7 @@ class HandshakeConnection implements Connection {
   @override
   Stream<Message> get incoming {
     final service = _service ??= StreamController<Message>(
+      onListen: _resume,
       onPause: _sub.pause,
       onResume: _sub.resume,
     );
@@ -61,7 +63,8 @@ class HandshakeConnection implements Connection {
       while (_buffer.isNotEmpty) {
         service.add(_buffer.removeFirst());
       }
-      _resume();
+      // The service may do something else before it listens.
+      _pause();
     }
     return service.stream;
   }
@@ -81,7 +84,9 @@ class HandshakeConnection implements Connection {
   @override
   Future<void> close([int? code, String? reason]) async {
     await _sub.cancel();
-    if (!(_service?.isClosed ?? true)) await _service!.close();
+    // Not awaited: it completes only once the service has read to the end, which
+    // one that paused or never listened does not do.
+    if (!(_service?.isClosed ?? true)) unawaited(_service!.close());
     await _inner.close(code, reason);
   }
 
@@ -92,11 +97,14 @@ class HandshakeConnection implements Connection {
       _waiters.removeFirst().complete(message);
     } else {
       _buffer.add(message);
-      if (!_paused) {
-        _paused = true;
-        _sub.pause();
-      }
+      _pause();
     }
+  }
+
+  void _pause() {
+    if (_paused) return;
+    _paused = true;
+    _sub.pause();
   }
 
   void _resume() {

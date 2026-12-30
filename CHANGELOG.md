@@ -22,8 +22,13 @@
 
 - **Requires Dart 3.13**, the first SDK that can limit the size of a WebSocket
   message. Older SDKs keep resolving to 1.11.x.
-- `HandshakeConnection` no longer reads ahead of the handshake, and passes on
-  the pauses of the service's listener.
+- `HandshakeConnection` no longer reads ahead of the handshake or of a service
+  that does not listen yet, and passes on the pauses of the service's listener.
+
+### Fixed
+
+- `HandshakeConnection.close` never closed the connection if the service had
+  paused its listener or not listened yet.
 
 ### Tests
 

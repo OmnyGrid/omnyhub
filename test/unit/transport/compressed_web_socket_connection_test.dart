@@ -18,13 +18,32 @@ class _FakeWebSocket extends StreamView<dynamic> implements WebSocket {
   /// What the client sends. Paused exactly while nobody reads the socket.
   final StreamController<dynamic> data;
 
+  /// What was sent to the client.
+  final List<Object?> sent = [];
+
   int? closedWith;
+  String? closeReasonSent;
+  int closeCalls = 0;
+
+  /// Set to pretend that the socket is closing without telling its listener.
+  bool closing = false;
 
   @override
-  int get readyState => closedWith == null ? WebSocket.open : WebSocket.closed;
+  int get readyState => closing
+      ? WebSocket.closing
+      : closedWith == null
+      ? WebSocket.open
+      : WebSocket.closed;
 
   @override
-  Future<void> close([int? code, String? reason]) async => closedWith = code;
+  void add(Object? data) => sent.add(data);
+
+  @override
+  Future<void> close([int? code, String? reason]) async {
+    closeCalls++;
+    closedWith = code;
+    closeReasonSent = reason;
+  }
 
   @override
   Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -113,6 +132,73 @@ void main() {
     await connection.done;
     expect(received, hasLength(1));
     expect(socket.closedWith, WebSocketStatus.messageTooBig);
+  });
+
+  test('measures text in bytes, not in characters', () async {
+    // Up to a third of the limit any text fits, and beyond the limit none does.
+    // In between it depends on the characters.
+    for (final (text, fits) in [
+      ('x' * _limit, true),
+      ('x' * (_limit + 1), false),
+      ('€' * (_limit ~/ 3), true),
+      ('€' * (_limit ~/ 3 + 1), false),
+      ('é' * (_limit ~/ 2), true),
+      ('é' * (_limit ~/ 2 + 1), false),
+    ]) {
+      final socket = _FakeWebSocket();
+      final connection = CompressedWebSocketConnection(
+        socket,
+        maxMessageBytes: _limit,
+      );
+      final received = <Message>[];
+      connection.incoming.listen(received.add);
+      socket.data.add(text);
+      await pumpEventQueue();
+      final name = '${text.length} times ${text[0]}';
+      expect(received, fits ? [TextMessage(text)] : isEmpty, reason: name);
+      expect(connection.isOpen, fits, reason: name);
+      expect(
+        socket.closedWith,
+        fits ? isNull : WebSocketStatus.messageTooBig,
+        reason: name,
+      );
+    }
+  });
+
+  test('sends text and binary messages as such, until it is closed', () async {
+    connection
+      ..send(const TextMessage('text'))
+      ..send(BinaryMessage(const [1, 2]));
+    expect(socket.sent, [
+      'text',
+      [1, 2],
+    ]);
+    // `dart:io` throws on a socket that is closing already.
+    socket.closing = true;
+    connection.send(const TextMessage('too late'));
+    socket.closing = false;
+    await connection.close();
+    connection.send(const TextMessage('later still'));
+    expect(socket.sent, hasLength(2));
+  });
+
+  test('a failing socket closes the connection', () async {
+    final received = connection.incoming.toList();
+    socket.data.add('last words');
+    socket.data.addError(StateError('connection reset'));
+    await connection.done.timeout(const Duration(seconds: 5));
+    expect(connection.isOpen, isFalse);
+    // The end of the messages, not an error that the service has to expect.
+    expect(await received, [const TextMessage('last words')]);
+  });
+
+  test('closes once, with a reason that fits', () async {
+    await connection.close(WsCloseCodes.forbidden, 'x' * 200);
+    await connection.close(WsCloseCodes.internalError, 'again');
+    expect(socket.closeCalls, 1);
+    expect(socket.closedWith, WsCloseCodes.forbidden);
+    expect(socket.closeReasonSent, hasLength(121));
+    await connection.done;
   });
 
   test('closing reads on, dropping what still arrives', () async {
