@@ -32,8 +32,28 @@ void main() {
       final compress = askedFor!.contains('gzip');
       final body = compress ? packed : utf8.encode(page);
       if (compress) response.headers.set('content-encoding', 'gzip');
-      if (request.uri.path.endsWith('/length')) {
-        response.contentLength = body.length;
+      switch (request.uri.path) {
+        case '/length':
+          response.contentLength = body.length;
+        case '/single-bytes':
+          // The start of the body does not arrive in one piece.
+          response.bufferOutput = false;
+          for (final byte in body.take(3)) {
+            response.add([byte]);
+            await response.flush();
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+          response.add(body.sublist(3));
+          await response.close();
+          return;
+        case '/unchanged':
+          response.statusCode = HttpStatus.notModified;
+          await response.close();
+          return;
+        case '/breaks-off':
+          response.contentLength = body.length;
+          (await response.detachSocket()).destroy();
+          return;
       }
       if (request.method != 'HEAD') response.add(body);
       await response.close();
@@ -93,7 +113,7 @@ void main() {
         port = await startProxy(client);
       });
 
-      for (final path in ['/length', '/chunked']) {
+      for (final path in ['/length', '/chunked', '/single-bytes']) {
         test('$path: the body matches its headers', () async {
           for (final accept in ['gzip', 'identity', null]) {
             final (headers, body) = await fetch(port, path, accept: accept);
@@ -126,6 +146,33 @@ void main() {
         expect(body, isEmpty);
         expect(headers.value('content-encoding'), 'gzip');
         expect(headers.value('content-length'), '${packed.length}');
+      });
+
+      test('304 keeps the encoding of what the caller has stored', () async {
+        final (headers, body) = await fetch(port, '/unchanged', accept: 'gzip');
+        expect(body, isEmpty);
+        expect(headers.value('content-encoding'), 'gzip');
+      });
+
+      test('an upstream that breaks off is an error, not a page', () async {
+        // Without a look at the body, the status was already passed on.
+        Object? outcome;
+        try {
+          final request = await rawClient.get('127.0.0.1', port, '/breaks-off');
+          final response = await request.close().timeout(patience);
+          await response.drain<void>().timeout(patience);
+          outcome = response.statusCode;
+        } on IOException catch (e) {
+          // An [HttpException] or a [SocketException], as the platform has it.
+          outcome = e;
+        }
+        expect(
+          outcome,
+          name == 'its own client' ? isA<IOException>() : HttpStatus.badGateway,
+        );
+        // The proxy itself goes on.
+        final (_, body) = await fetch(port, '/length', accept: 'identity');
+        expect(utf8.decode(body), page);
       });
 
       test('an ordinary client reads the page', () async {

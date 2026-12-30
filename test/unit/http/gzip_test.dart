@@ -63,6 +63,17 @@ void main() {
   });
 
   group('what is worth compressing', () {
+    test('has the documented defaults', () {
+      expect(policy.enabled, isTrue);
+      expect(policy.level, 4);
+      expect(policy.minBytes, 1024);
+      expect(policy.skipExtensions, GzipPolicy.defaultSkipExtensions);
+      // `shouldCompress` compares in lower case and without the dot.
+      for (final extension in GzipPolicy.defaultSkipExtensions) {
+        expect(extension, matches(r'^[a-z0-9]+$'));
+      }
+    });
+
     test('depends on the size', () {
       expect(policy.shouldCompress('a.txt', policy.minBytes - 1), isFalse);
       expect(policy.shouldCompress('a.txt', policy.minBytes), isTrue);
@@ -222,6 +233,9 @@ void main() {
       expect(GzipPolicy.looksGzipped(policy.encode(text)), isTrue);
       expect(GzipPolicy.looksGzipped(text), isFalse);
       expect(GzipPolicy.looksGzipped(const [0x1f]), isFalse);
+      expect(GzipPolicy.looksGzipped(const [0x1f, 0x8b]), isTrue);
+      expect(GzipPolicy.looksGzipped(const [0x1f, 0x8c]), isFalse);
+      expect(GzipPolicy.looksGzipped(const [0x1e, 0x8b]), isFalse);
     });
   });
 
@@ -251,7 +265,18 @@ void main() {
     test('limits both sizes', () async {
       final random = Random(1);
       final noise = List.generate(2000, (_) => random.nextInt(256));
-      expect(await read(text, maxLength: text.length), text);
+      // Exactly at the limit is fine, whether or not the length was announced.
+      for (final headers in [
+        <String, String>{},
+        {'content-length': '${text.length}'},
+        {'content-length': 'nonsense'},
+      ]) {
+        expect(
+          await read(text, maxLength: text.length, headers: headers),
+          text,
+          reason: '$headers',
+        );
+      }
       for (final (body, encoding) in [
         (text, null), // received
         (policy.encode(text), 'gzip'), // decompressed
@@ -262,6 +287,28 @@ void main() {
           throwsA(_status(413)),
         );
       }
+    });
+
+    test('does not trust an announced length that is too small', () async {
+      await expectLater(
+        read(text, maxLength: 5000, headers: {'content-length': '10'}),
+        throwsA(_status(413)),
+      );
+    });
+
+    test('passes on an error while receiving', () async {
+      Stream<List<int>> failing() async* {
+        yield text;
+        throw StateError('client left');
+      }
+
+      await expectLater(
+        _request(
+          method: 'PUT',
+          body: failing(),
+        ).readDecodedBytes(maxLength: 100000),
+        throwsStateError,
+      );
     });
 
     test('gives up early', () async {
@@ -375,6 +422,7 @@ void main() {
       ]) {
         final body = await response.readBytes();
         final headers = response.headers;
+        expect(response.statusCode, 200, reason: name);
         expect(headers, isNot(contains('content-encoding')), reason: name);
         expect(headers['content-length'], '${body.length}', reason: name);
         expect(headers['vary'], varies ? 'Accept-Encoding' : null);
@@ -524,6 +572,77 @@ void main() {
         expect(response.headers['content-length'], compressed ? null : '$size');
         final received = await response.readBytes();
         expect(compressed ? gzip.decode(received) : received, body);
+      }
+    });
+
+    test('compresses all of a body that comes in pieces', () async {
+      // More than what is held back at first, so that every part of the way is
+      // used: the start, what follows it, and an empty piece between them.
+      for (final size in [1, 100, policy.minBytes, 5000]) {
+        final response = await through(
+          HubResponse.stream(
+            Stream.fromIterable([
+              for (var i = 0; i < text.length; i += size) ...[
+                text.sublist(i, min(i + size, text.length)),
+                <int>[],
+              ],
+            ]),
+            headers: {'content-type': 'text/plain'},
+          ),
+        );
+        expect(response.headers['content-encoding'], 'gzip');
+        expect(
+          gzip.decode(await response.readBytes()),
+          text,
+          reason: 'pieces of $size bytes',
+        );
+      }
+    });
+
+    test('starts as soon as there is enough to compress', () async {
+      final source = StreamController<List<int>>();
+      // Not awaited: it completes only once somebody reads the rest.
+      addTearDown(() => unawaited(source.close()));
+      source.add(text.sublist(0, policy.minBytes));
+      // The rest is still to come: waiting for it would delay the page.
+      final response = await through(
+        HubResponse.stream(
+          source.stream,
+          headers: {'content-type': 'text/plain'},
+        ),
+      ).timeout(const Duration(seconds: 5));
+      expect(response.headers['content-encoding'], 'gzip');
+    });
+
+    test('keeps the status of the response', () async {
+      for (final accept in ['gzip', 'identity']) {
+        for (final body in [text, text.sublist(0, 10)]) {
+          final response = await through(
+            HubResponse.bytes(body, statusCode: 404, contentType: 'text/html'),
+            request: _request(accept: accept),
+          );
+          expect(response.statusCode, 404, reason: '$accept ${body.length}');
+        }
+      }
+    });
+
+    test('names Accept-Encoding only once in Vary', () async {
+      for (final (given, expected) in [
+        ('accept-encoding', 'accept-encoding'),
+        ('Origin, ACCEPT-ENCODING', 'Origin, ACCEPT-ENCODING'),
+        ('*', '*'),
+        (' ', 'Accept-Encoding'),
+        // Not the same header, only the same start.
+        ('Accept', 'Accept, Accept-Encoding'),
+      ]) {
+        final response = await through(
+          HubResponse.bytes(
+            text,
+            contentType: 'text/plain',
+            headers: {'vary': given},
+          ),
+        );
+        expect(response.headers['vary'], expected, reason: '"$given"');
       }
     });
 
