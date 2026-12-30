@@ -1,3 +1,34 @@
+## 1.11.0
+
+### Added
+
+- **Gzip for HTTP.** Everything is opt-in; an existing hub sends what it did.
+  - `gzipResponses()` is middleware that compresses the text responses of any
+    service while they are streamed. It leaves alone live streams such as
+    Server-Sent Events, partial content, bodies that are encoded already, and
+    `Cache-Control: no-transform`.
+  - `gzipBytesResponse()` builds one response, for a service that knows better
+    what it is sending. Both set `Vary: Accept-Encoding` and respect a client
+    that refuses gzip (`gzip;q=0`).
+  - `HubRequest.readDecodedBytes(maxLength: …)` reads a body that may be
+    gzipped. The limit holds for what is received and for what it decompresses
+    to, and stops early. Failures have their own status: `413` for too large,
+    `400` for invalid gzip data, `415` for another encoding.
+  - `GzipPolicy` says what is worth compressing (size, file type, level) and has
+    `encode` and `decode` for other transports. `decode` takes a limit and
+    refuses data that is cut off, changed, or followed by other data, all of
+    which `dart:io` returns silently as a shorter result.
+- `ErrorCodes.payloadTooLarge` and `ErrorCodes.unsupportedEncoding`.
+
+### Tests
+
+- `test/unit/http/gzip_test.dart` checks the policy, limits, every way to damage
+  gzip data, the headers, and what the middleware leaves alone.
+- `test/integration/hub/gzip_test.dart` checks a real hub with ordinary clients,
+  CORS, live events, uploads, and a shared cache.
+
+---
+
 ## 1.10.0
 
 ### Added

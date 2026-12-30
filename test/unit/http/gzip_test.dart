@@ -1,0 +1,488 @@
+@TestOn('vm')
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:omnyhub/omnyhub.dart';
+import 'package:test/test.dart';
+
+HubRequest _request({
+  String method = 'GET',
+  String? accept = 'gzip',
+  Map<String, String> headers = const {},
+  Stream<List<int>>? body,
+}) => HubRequest(
+  method: method,
+  uri: Uri.parse('http://hub/thing'),
+  protocol: TransportProtocol.http,
+  headers: {'accept-encoding': ?accept, ...headers},
+  body: body,
+);
+
+/// Compressible text of at least [length] characters.
+String _text(int length) =>
+    ('some words to compress. ' * (length ~/ 24 + 1)).substring(0, length);
+
+/// Matches a [HubException] with [status].
+TypeMatcher<HubException> _status(int status) =>
+    isA<HubException>().having((e) => e.statusCode, 'statusCode', status);
+
+void main() {
+  final policy = GzipPolicy.standard;
+  final text = utf8.encode(_text(12000));
+
+  group('what is worth compressing', () {
+    test('depends on the size', () {
+      expect(policy.shouldCompress('a.txt', policy.minBytes - 1), isFalse);
+      expect(policy.shouldCompress('a.txt', policy.minBytes), isTrue);
+      expect(policy.shouldCompressBytes(policy.minBytes - 1), isFalse);
+      expect(policy.shouldCompressBytes(policy.minBytes), isTrue);
+    });
+
+    test('depends on the file type', () {
+      for (final path in ['notes.txt', 'data.json', 'LICENSE', 'a/b.c/d']) {
+        expect(policy.shouldCompress(path, 5000), isTrue, reason: path);
+      }
+      for (final path in ['photo.jpg', 'CLIP.MP4', 'x.tar.gz', 'dir/a.pdf']) {
+        expect(policy.shouldCompress(path, 5000), isFalse, reason: path);
+      }
+    });
+
+    test('can be configured, or turned off', () {
+      final custom = GzipPolicy(minBytes: 16, skipExtensions: {'log'});
+      expect(custom.shouldCompress('tiny.txt', 16), isTrue);
+      expect(custom.shouldCompress('app.log', 5000), isFalse);
+      expect(custom.shouldCompress('photo.jpg', 5000), isTrue);
+      expect(GzipPolicy.disabled.shouldCompress('a.txt', 5000), isFalse);
+      expect(GzipPolicy.disabled.shouldCompressBytes(5000), isFalse);
+    });
+  });
+
+  group('encode and decode', () {
+    test('round-trip at every level, also what does not shrink', () {
+      final random = Random(1);
+      final samples = [
+        <int>[],
+        [7],
+        text,
+        List.generate(200000, (_) => random.nextInt(256)),
+      ];
+      for (final level in [1, 4, 9]) {
+        for (final sample in samples) {
+          final packed = GzipPolicy(level: level).encode(sample);
+          expect(gzip.decode(packed), sample);
+          expect(
+            GzipPolicy.decode(packed, maxLength: sample.length),
+            sample,
+            reason: 'level $level, ${sample.length} bytes',
+          );
+        }
+      }
+    });
+
+    test('decode stops at the limit', () {
+      final packed = policy.encode(text);
+      expect(
+        () => GzipPolicy.decode(packed, maxLength: text.length - 1),
+        throwsA(
+          _status(
+            413,
+          ).having((e) => e.code, 'code', ErrorCodes.payloadTooLarge),
+        ),
+      );
+      expect(GzipPolicy.decode(packed, maxLength: null), text);
+
+      // Far beyond the limit, and refused without producing it all.
+      final bomb = policy.encode(Uint8List(100 << 20));
+      final watch = Stopwatch()..start();
+      for (var i = 0; i < 20; i++) {
+        expect(
+          () => GzipPolicy.decode(bomb, maxLength: 1000),
+          throwsA(_status(413)),
+        );
+      }
+      expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
+    });
+
+    test('decode refuses data that is cut off, wherever', () {
+      final packed = policy.encode(text);
+      for (var length = 0; length < packed.length; length++) {
+        expect(
+          () => GzipPolicy.decode(packed.sublist(0, length), maxLength: null),
+          throwsA(_status(400)),
+          reason: '$length of ${packed.length} bytes',
+        );
+      }
+    });
+
+    test('decode refuses what follows the stream', () {
+      final packed = policy.encode(text);
+      for (final (name, extra) in [
+        // The same data again, so that the length at the end still matches.
+        ('a second stream', packed),
+        ('junk', [1, 2, 3, 4, 5]),
+        ('its own trailer', packed.sublist(packed.length - 8)),
+      ]) {
+        expect(
+          () => GzipPolicy.decode([...packed, ...extra], maxLength: null),
+          throwsA(_status(400)),
+          reason: name,
+        );
+      }
+    });
+
+    test('decode never returns changed data', () {
+      final packed = policy.encode(utf8.encode(_text(500)));
+      for (var bit = 0; bit < packed.length * 8; bit++) {
+        final changed = Uint8List.fromList(packed)
+          ..[bit >> 3] ^= 1 << (bit & 7);
+        Uint8List? result;
+        try {
+          result = GzipPolicy.decode(changed, maxLength: 1 << 20);
+        } on HubException catch (e) {
+          expect(e.statusCode, 400);
+          continue;
+        }
+        // Some bits, such as the time in the header, mean nothing.
+        expect(utf8.decode(result), _text(500), reason: 'bit $bit');
+      }
+    });
+
+    test('decode refuses other formats', () {
+      for (final data in [utf8.encode(_text(100)), zlib.encode(text)]) {
+        expect(
+          () => GzipPolicy.decode(data, maxLength: null),
+          throwsA(_status(400)),
+        );
+      }
+    });
+  });
+
+  group('headers', () {
+    test('acceptsGzip follows the quality values', () {
+      const cases = {
+        null: false,
+        '': false,
+        'gzip': true,
+        'GZIP': true,
+        'x-gzip': true,
+        'gzip, deflate, br': true,
+        'br;q=1.0, gzip;q=0.8, *;q=0.1': true,
+        'gzip;q=0': false,
+        'gzip; q=0.000': false,
+        'gzip;q=0, *': false,
+        '*, gzip;q=0': false,
+        '*': true,
+        '*;q=0': false,
+        'identity': false,
+        'br, deflate': false,
+        'gzip;q=': true,
+        ';;,,=': false,
+      };
+      for (final MapEntry(key: header, value: accepted) in cases.entries) {
+        expect(GzipPolicy.acceptsGzip(header), accepted, reason: '$header');
+      }
+    });
+
+    test('isGzip and looksGzipped', () {
+      expect(GzipPolicy.isGzip('gzip'), isTrue);
+      expect(GzipPolicy.isGzip('identity'), isFalse);
+      expect(GzipPolicy.isGzip(null), isFalse);
+      expect(GzipPolicy.looksGzipped(policy.encode(text)), isTrue);
+      expect(GzipPolicy.looksGzipped(text), isFalse);
+      expect(GzipPolicy.looksGzipped(const [0x1f]), isFalse);
+    });
+  });
+
+  group('readDecodedBytes', () {
+    Future<Uint8List> read(
+      List<int> body, {
+      String? encoding,
+      int maxLength = 100000,
+      Map<String, String> headers = const {},
+    }) => _request(
+      method: 'PUT',
+      headers: {'content-encoding': ?encoding, ...headers},
+      body: Stream.fromIterable([
+        for (var i = 0; i < body.length; i += 1000)
+          body.sublist(i, min(i + 1000, body.length)),
+      ]),
+    ).readDecodedBytes(maxLength: maxLength);
+
+    test('returns plain and gzipped bodies', () async {
+      expect(await read(text), text);
+      expect(await read(text, encoding: 'identity'), text);
+      expect(await read(policy.encode(text), encoding: 'gzip'), text);
+      expect(await read(policy.encode(text), encoding: ' X-GZIP '), text);
+      expect(await read(const []), isEmpty);
+    });
+
+    test('limits both sizes', () async {
+      final random = Random(1);
+      final noise = List.generate(2000, (_) => random.nextInt(256));
+      expect(await read(text, maxLength: text.length), text);
+      for (final (body, encoding) in [
+        (text, null), // received
+        (policy.encode(text), 'gzip'), // decompressed
+        (policy.encode(noise), 'gzip'), // both
+      ]) {
+        await expectLater(
+          read(body, encoding: encoding, maxLength: 1500),
+          throwsA(_status(413)),
+        );
+      }
+    });
+
+    test('gives up early', () async {
+      var produced = 0;
+      Stream<List<int>> endless() async* {
+        while (true) {
+          produced++;
+          yield Uint8List(1000);
+        }
+      }
+
+      await expectLater(
+        _request(
+          method: 'PUT',
+          body: endless(),
+        ).readDecodedBytes(maxLength: 5000),
+        throwsA(_status(413)),
+      );
+      expect(produced, lessThan(10));
+
+      // With an announced length nothing is read at all.
+      produced = 0;
+      await expectLater(
+        _request(
+          method: 'PUT',
+          headers: {'content-length': '5001'},
+          body: endless(),
+        ).readDecodedBytes(maxLength: 5000),
+        throwsA(_status(413)),
+      );
+      expect(produced, 0);
+    });
+
+    test('refuses invalid gzip data and other encodings', () async {
+      final packed = policy.encode(text);
+      await expectLater(
+        read(packed.sublist(0, packed.length ~/ 2), encoding: 'gzip'),
+        throwsA(_status(400)),
+      );
+      await expectLater(read(text, encoding: 'gzip'), throwsA(_status(400)));
+      for (final encoding in ['br', 'gzip, gzip']) {
+        await expectLater(
+          read(packed, encoding: encoding),
+          throwsA(_status(415)),
+          reason: encoding,
+        );
+      }
+    });
+  });
+
+  group('gzipBytesResponse', () {
+    test('compresses for a client that takes it', () async {
+      final response = gzipBytesResponse(
+        _request(),
+        text,
+        contentType: 'text/plain',
+        statusCode: 201,
+        headers: {'X-Other': '1', 'Vary': 'Origin'},
+      );
+      final body = await response.readBytes();
+      expect(gzip.decode(body), text);
+      expect(response.statusCode, 201);
+      expect(response.headers, {
+        'content-type': 'text/plain',
+        'content-encoding': 'gzip',
+        'content-length': '${body.length}',
+        'vary': 'Origin, Accept-Encoding',
+        'x-other': '1',
+      });
+    });
+
+    test('sends the plain bytes otherwise', () async {
+      for (final (name, response, varies) in [
+        // A cache must still learn that others get something else.
+        ('refused', gzipBytesResponse(_request(accept: null), text), true),
+        ('small', gzipBytesResponse(_request(), [1, 2, 3]), false),
+        ('type', gzipBytesResponse(_request(), text, path: 'a.zip'), false),
+        (
+          'disabled',
+          gzipBytesResponse(_request(), text, policy: GzipPolicy.disabled),
+          false,
+        ),
+      ]) {
+        final body = await response.readBytes();
+        final headers = response.headers;
+        expect(headers, isNot(contains('content-encoding')), reason: name);
+        expect(headers['content-length'], '${body.length}', reason: name);
+        expect(headers['vary'], varies ? 'Accept-Encoding' : null);
+        expect(body, name == 'small' ? [1, 2, 3] : text, reason: name);
+      }
+    });
+  });
+
+  group('gzipResponses', () {
+    /// What the middleware makes of [response].
+    Future<HubResponse> through(
+      HubResponse response, {
+      HubRequest? request,
+      GzipPolicy? policy,
+    }) => gzipResponses(policy: policy)((_) async => response)(
+      request ?? _request(),
+    );
+
+    test('compresses text, whatever kind', () async {
+      for (final type in [
+        'text/html; charset=utf-8',
+        'application/json',
+        'application/problem+json',
+        'application/javascript',
+        'Image/SVG+XML',
+      ]) {
+        final response = await through(
+          HubResponse.bytes(
+            text,
+            contentType: type,
+            headers: {
+              'content-length': '${text.length}',
+              'accept-ranges': 'bytes',
+              'etag': '"v1"',
+            },
+          ),
+        );
+        expect(response.headers, {
+          'content-type': type,
+          'content-encoding': 'gzip',
+          'vary': 'Accept-Encoding',
+          'etag': 'W/"v1"',
+        });
+        expect(gzip.decode(await response.readBytes()), text);
+      }
+    });
+
+    test('leaves alone what must not or need not change', () async {
+      HubResponse html({
+        int statusCode = 200,
+        String type = 'text/html',
+        Map<String, String> headers = const {},
+        bool bufferOutput = true,
+      }) => HubResponse(
+        statusCode: statusCode,
+        headers: {'content-type': type, ...headers},
+        body: Stream.value(text),
+        bufferOutput: bufferOutput,
+      );
+      for (final (name, response) in [
+        ('image', html(type: 'image/png')),
+        ('no type', HubResponse(statusCode: 200, body: Stream.value(text))),
+        ('events', html(type: 'text/event-stream')),
+        ('live', html(bufferOutput: false)),
+        ('partial', html(statusCode: 206)),
+        ('not modified', html(statusCode: 304)),
+        ('range', html(headers: {'content-range': 'bytes 0-1/2'})),
+        ('encoded', html(headers: {'content-encoding': 'br'})),
+        ('fixed', html(headers: {'cache-control': 'public, No-Transform'})),
+      ]) {
+        expect(await through(response), same(response), reason: name);
+      }
+      final response = html();
+      expect(
+        await through(response, request: _request(method: 'HEAD')),
+        same(response),
+      );
+      expect(
+        await through(response, policy: GzipPolicy.disabled),
+        same(response),
+      );
+    });
+
+    test('sends plain text to a client that refuses gzip', () async {
+      final response = await through(
+        HubResponse.bytes(
+          text,
+          contentType: 'text/plain',
+          headers: {'etag': '"v1"', 'vary': 'Origin'},
+        ),
+        request: _request(accept: 'gzip;q=0'),
+      );
+      expect(response.headers, {
+        'content-type': 'text/plain',
+        'etag': '"v1"',
+        'vary': 'Origin, Accept-Encoding',
+      });
+      expect(await response.readBytes(), text);
+    });
+
+    test('leaves short responses alone, in however many pieces', () async {
+      for (final size in [0, 1, policy.minBytes - 1, policy.minBytes]) {
+        final body = text.sublist(0, size);
+        final response = await through(
+          HubResponse.stream(
+            Stream.fromIterable([
+              for (final byte in body) [byte],
+            ]),
+            headers: {'content-type': 'text/plain', 'content-length': '$size'},
+          ),
+        );
+        final compressed = size == policy.minBytes;
+        expect(
+          response.headers['content-encoding'],
+          compressed ? 'gzip' : null,
+          reason: '$size',
+        );
+        expect(response.headers['content-length'], compressed ? null : '$size');
+        final received = await response.readBytes();
+        expect(compressed ? gzip.decode(received) : received, body);
+      }
+    });
+
+    test('streams, and stops the source when the client leaves', () async {
+      final random = Random(1);
+      var produced = 0;
+      final stopped = Completer<void>();
+      Stream<List<int>> endless() async* {
+        try {
+          while (true) {
+            produced++;
+            // Does not compress, so that output follows soon.
+            yield List.generate(4096, (_) => random.nextInt(256));
+          }
+        } finally {
+          stopped.complete();
+        }
+      }
+
+      final response = await through(
+        HubResponse.stream(endless(), headers: {'content-type': 'text/plain'}),
+      );
+      expect(produced, lessThan(5));
+      expect(await response.read().first, isNotEmpty);
+      await stopped.future.timeout(const Duration(seconds: 5));
+      expect(produced, lessThan(100));
+    });
+
+    test('an error of the body still arrives', () async {
+      Stream<List<int>> failing(int bytes) async* {
+        yield text.sublist(0, bytes);
+        throw StateError('source failed');
+      }
+
+      HubResponse response(int bytes) => HubResponse.stream(
+        failing(bytes),
+        headers: {'content-type': 'text/plain'},
+      );
+      // While its start is held back: before anything was sent.
+      await expectLater(through(response(10)), throwsStateError);
+      // Later: in the stream, so that the client sees a broken response.
+      final started = await through(response(5000));
+      await expectLater(started.readBytes(), throwsStateError);
+    });
+  });
+}

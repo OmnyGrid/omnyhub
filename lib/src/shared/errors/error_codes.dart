@@ -8,6 +8,8 @@ class ErrorCodes {
   static const String notFound = 'not_found';
   static const String internalError = 'internal_error';
   static const String timeout = 'timeout';
+  static const String payloadTooLarge = 'payload_too_large';
+  static const String unsupportedEncoding = 'unsupported_encoding';
 
   // Auth & access control.
   static const String unauthorized = 'unauthorized';
