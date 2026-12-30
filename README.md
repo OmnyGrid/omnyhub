@@ -68,6 +68,9 @@ See the full API docs at [pub.dev/documentation/omnyhub][api_doc].
   header — mounted in `outerMiddleware` so a browser can read an error response,
   not just a success. `sseResponse()` pushes Server-Sent Events to a web app,
   flushed as they are produced rather than stranded in the transport's buffer.
+- **Gzip.** `gzipResponses()` compresses text responses as they are streamed, and
+  leaves live streams and compressed files alone. `readDecodedBytes()` reads
+  gzipped uploads with a limit on what they decompress to.
 - **Reverse proxy & gateway.** Full request/response streaming, `X-Forwarded-*`
   injection, hop-by-hop header stripping and **WebSocket upgrade forwarding**, to
   local or remote upstreams. Host- and path-based gateways and hybrid deployments
@@ -316,6 +319,25 @@ your clients send larger ones, which close the connection. Every message
 is compressed, at zlib level 6: leave it off when most traffic is already
 compressed or encrypted, or when secrets share a connection with data an
 attacker controls. To choose message by message, use payload compression instead.
+
+**Gzip** for a whole hub, or where a service decides by itself:
+
+```dart
+final hub = OmnyHub(
+  transports: [HttpTransport.http(port: 8080)],
+  middleware: [gzipResponses()], // text responses only
+);
+
+// In a service: skips small files and types that are compressed already.
+return gzipBytesResponse(request, bytes, path: 'report.csv');
+
+// An upload, gzipped or not. More than 10 MiB, before or after decompression,
+// is refused with 413.
+final body = await request.readDecodedBytes(maxLength: 10 * 1024 * 1024);
+```
+
+Leave `gzipResponses()` off where a response contains a secret next to text that
+somebody else chose: its compressed size can reveal the secret (BREACH).
 
 **Payload compression** for your own protocol, message by message:
 

@@ -1,5 +1,6 @@
 import 'handler.dart';
 import 'hub_response.dart';
+import 'vary.dart';
 
 /// Decides whether a browser [origin] (e.g. `https://app.example.com`) may call
 /// this hub.
@@ -144,18 +145,9 @@ Middleware cors({
       if (allowCredentials) 'access-control-allow-credentials': 'true',
       if (exposed.isNotEmpty) 'access-control-expose-headers': exposed,
       // A `*` response is the same for everyone, so there is nothing to vary on.
-      if (!wildcard) 'vary': _mergeVary(response.headers['vary']),
+      if (!wildcard) 'vary': mergeVary(response.headers['vary'], 'Origin'),
     });
   };
-}
-
-/// Appends `Origin` to whatever the handler already varies on, rather than
-/// clobbering it (a proxied response may well carry `vary: accept-encoding`).
-String _mergeVary(String? existing) {
-  if (existing == null || existing.trim().isEmpty) return 'Origin';
-  final parts = existing.split(',').map((p) => p.trim());
-  if (parts.any((p) => p.toLowerCase() == 'origin')) return existing;
-  return '$existing, Origin';
 }
 
 /// Origins compare case-insensitively, and a trailing slash is not part of one.
