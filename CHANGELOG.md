@@ -8,8 +8,9 @@
     Server-Sent Events, partial content, bodies that are encoded already, and
     `Cache-Control: no-transform`.
   - `gzipBytesResponse()` builds one response, for a service that knows better
-    what it is sending. Both set `Vary: Accept-Encoding` and respect a client
-    that refuses gzip (`gzip;q=0`).
+    what it is sending. It skips small bodies, file types that are compressed
+    already, and gzip data under any name. Both set `Vary: Accept-Encoding` and
+    respect a client that refuses gzip (`gzip;q=0`).
   - `HubRequest.readDecodedBytes(maxLength: …)` reads a body that may be
     gzipped. The limit holds for what is received and for what it decompresses
     to, and stops early. Failures have their own status: `413` for too large,

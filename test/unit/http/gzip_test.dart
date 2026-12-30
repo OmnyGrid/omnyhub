@@ -326,6 +326,18 @@ void main() {
         expect(body, name == 'small' ? [1, 2, 3] : text, reason: name);
       }
     });
+
+    test('never compresses gzip data again, whatever its name', () async {
+      final random = Random(1);
+      final archive = gzip.encode(
+        List.generate(5000, (_) => random.nextInt(256)),
+      );
+      for (final path in [null, 'backup.dat']) {
+        final response = gzipBytesResponse(_request(), archive, path: path);
+        expect(response.headers, isNot(contains('content-encoding')));
+        expect(await response.readBytes(), archive);
+      }
+    });
   });
 
   group('gzipResponses', () {

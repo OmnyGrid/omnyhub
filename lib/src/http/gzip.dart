@@ -259,7 +259,11 @@ extension GzipRequestBody on HubRequest {
 ///
 /// For services that know what they send; [gzipResponses] does it for a whole
 /// hub. [path] is the name of the file being sent, so that types which are
-/// compressed already are left alone; without one only the size counts.
+/// compressed already are left alone.
+///
+/// Data that is gzip itself is never compressed again, whatever its name. That
+/// would be wasted, and a client that decompresses by hand cannot always tell
+/// whether its HTTP library did so before: the result still looks gzipped.
 HubResponse gzipBytesResponse(
   HubRequest request,
   List<int> bytes, {
@@ -270,9 +274,11 @@ HubResponse gzipBytesResponse(
   Map<String, String> headers = const {},
 }) {
   final gzip = policy ?? GzipPolicy.standard;
-  final worthwhile = path == null
-      ? gzip.shouldCompressBytes(bytes.length)
-      : gzip.shouldCompress(path, bytes.length);
+  final worthwhile =
+      !GzipPolicy.looksGzipped(bytes) &&
+      (path == null
+          ? gzip.shouldCompressBytes(bytes.length)
+          : gzip.shouldCompress(path, bytes.length));
   final compress =
       worthwhile && GzipPolicy.acceptsGzip(request.header('accept-encoding'));
   final body = compress ? gzip.encode(bytes) : bytes;
@@ -286,7 +292,7 @@ HubResponse gzipBytesResponse(
     contentType: contentType,
     headers: {
       ...given,
-      // Lets a client tell whether its HTTP library decompressed the body.
+      // Known here, and otherwise the body would go out in chunks.
       'content-length': '${body.length}',
       if (compress) 'content-encoding': 'gzip',
       // Also on the plain one: a cache must not give it to everybody either.
