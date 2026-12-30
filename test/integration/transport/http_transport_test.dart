@@ -116,6 +116,28 @@ void main() {
       await sub.cancel();
       await conn.close();
     });
+
+    test('a close reason too long for a close frame is shortened', () async {
+      // Exactly at the limit, just over it, and cut inside a character.
+      for (final (reason, received) in [
+        ('x' * 123, 'x' * 123),
+        ('x' * 124, '${'x' * 120}…'),
+        ('é' * 100, '${'é' * 60}…'),
+        ('x${'é' * 100}', 'x${'é' * 59}…'),
+      ]) {
+        final transport = HttpTransport.http(address: '127.0.0.1', port: 0);
+        addTearDown(() => transport.close(force: true));
+        await transport.bind(
+          onRequest: echoHandler,
+          onUpgrade: (connection, _) =>
+              connection.close(WsCloseCodes.forbidden, reason),
+        );
+        final ws = await WebSocket.connect('ws://127.0.0.1:${transport.port}/');
+        await ws.drain<void>();
+        expect(ws.closeCode, WsCloseCodes.forbidden);
+        expect(ws.closeReason, received);
+      }
+    });
   });
 
   group('HttpTransport (TLS)', () {

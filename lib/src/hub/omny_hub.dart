@@ -378,13 +378,44 @@ class OmnyHub {
     }
   }
 
+  /// Handles a WebSocket upgrade; passed to every transport as `onUpgrade`.
+  ///
+  /// The transport does not wait for it, so nothing above would catch an error:
+  /// a single failing service would end the whole process. It is logged here,
+  /// and only its own connection is closed.
   Future<void> _handleUpgrade(Connection connection, HubRequest request) async {
+    try {
+      await _acceptUpgrade(connection, request);
+    } on Object catch (error, stackTrace) {
+      logger.error(
+        'WebSocket connection failed',
+        context: {
+          'path': request.path,
+          'error': '$error',
+          'stackTrace': '$stackTrace',
+        },
+      );
+      try {
+        await connection.close(WsCloseCodes.internalError, 'Internal error');
+      } on Object {
+        // Already closed or broken: nothing left to do for this client.
+      }
+    }
+  }
+
+  /// Authenticates, authorizes and routes an upgraded [connection], then hands
+  /// it to its service. Used by [_handleUpgrade], which handles its errors.
+  Future<void> _acceptUpgrade(Connection connection, HubRequest request) async {
     // WebSocket upgrades bypass the HTTP middleware pipeline, so authenticate
     // and authorize here explicitly (fail-closed on rejection).
     try {
       request.principal = await authenticator.authenticate(request);
     } on UnauthorizedException {
       await connection.close(WsCloseCodes.unauthorized, 'Unauthorized');
+      return;
+    } on HubException catch (e) {
+      // Another refusal (rate limited, banned), not a fault of the hub.
+      await connection.close(WsCloseCodes.forException(e), e.message);
       return;
     }
     final context = RouteContext.fromRequest(request);
@@ -401,8 +432,13 @@ class OmnyHub {
       return;
     }
     final effectiveAuthorizer = route.authorizer ?? authorizer;
-    if (!await effectiveAuthorizer.authorize(request.principal, context)) {
-      await connection.close(WsCloseCodes.forbidden, 'Forbidden');
+    try {
+      if (!await effectiveAuthorizer.authorize(request.principal, context)) {
+        await connection.close(WsCloseCodes.forbidden, 'Forbidden');
+        return;
+      }
+    } on HubException catch (e) {
+      await connection.close(WsCloseCodes.forException(e), e.message);
       return;
     }
     // Optional in-band connection authentication (challenge/response handshake).

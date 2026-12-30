@@ -1,3 +1,49 @@
+## 1.10.0
+
+### Added
+
+- **Payload compression, for protocols that compress some messages and not
+  others.**
+  - `PayloadCompression` compresses and decompresses one binary payload, with a
+    limit on the decompressed size. A length and a checksum in the format let
+    it refuse changed and cut-off data. The format is documented and will not
+    change.
+  - `AdaptiveCompressor` decides per stream what is worth compressing: it leaves
+    small payloads alone and backs off on data that does not shrink.
+  - `package:omnyhub/omnyhub_compression.dart` exports them on their own and can
+    be imported in browser builds, where compression reports itself as
+    unsupported.
+- `WsCloseCodes.internalError` (`4500`) and `WsCloseCodes.tooManyRequests`
+  (`4429`). `WsCloseCodes.forException` now uses them for the statuses 500 and
+  429, which used to become `unauthorized` (`4401`).
+
+### Fixed
+
+- **A WebSocket connection that fails to open no longer ends the hub process.**
+  An error from a service's `onConnection`/`handleConnection`, or an unexpected
+  one from an `Authenticator` or `Authorizer` during an upgrade, was never
+  caught. It is now logged, and only that connection is closed, with `4500`.
+  Errors a service raises later, in its own stream listeners, remain its own to
+  handle.
+- **Refusals during an upgrade get their own close code.** A `HubException`
+  other than `UnauthorizedException` from the hub's authenticator, or any from
+  an authorizer, was not caught either. It now closes the connection with the
+  code of its status, such as `4403` or `4429`.
+- **A close reason over 123 bytes is shortened.** `dart:io` refused it with an
+  error that could end the process, and left the client connected. Reasons often
+  are exception messages, so this was easy to hit.
+
+### Tests
+
+- `payload_compression_test.dart` checks round trips, the published format,
+  limits, changed and cut-off data, the adaptive rules, and that the library
+  stays free of `dart:io`.
+- `service_hosting_test.dart` checks that the hub survives a failing connection,
+  and the close codes of refusals. `http_transport_test.dart` checks long close
+  reasons.
+
+---
+
 ## 1.9.3
 
 ### Changed
